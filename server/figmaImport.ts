@@ -19,14 +19,20 @@ import { encryptionConfigured } from './secretBox.ts'
 const owned = (userId: string) => and(eq(integrations.userId, userId), eq(integrations.provider, 'figma'))
 const reconnect = 'Figma refused the connection. Generate a new token in Figma Settings and replace it in Integrations.'
 
+type FigmaRecovery = 'reconnect' | 'access_denied'
+const hasExpired = (expiresAt: number | null | undefined) =>
+  expiresAt != null && expiresAt > 0 && expiresAt <= Date.now()
+
 class FigmaError extends Error {
-  constructor(message: string, status: number, retryAfter?: string) {
+  constructor(message: string, status: number, options?: { retryAfter?: string; recovery?: FigmaRecovery }) {
     super(message)
     this.status = status
-    this.retryAfter = retryAfter
+    this.retryAfter = options?.retryAfter
+    this.recovery = options?.recovery
   }
   readonly status: number
   readonly retryAfter?: string
+  readonly recovery?: FigmaRecovery
 }
 
 async function get<T>(path: string, token: string): Promise<T> {
@@ -37,14 +43,15 @@ async function get<T>(path: string, token: string): Promise<T> {
   }).catch(() => {
     throw new FigmaError('Could not reach Figma. Try again.', 502)
   })
-  if (response.status === 401 || response.status === 403) throw new FigmaError(reconnect, response.status)
+  if (response.status === 401 || response.status === 403)
+    throw new FigmaError(reconnect, response.status, { recovery: 'reconnect' })
   if (response.status === 429) {
     const retry = response.headers.get('retry-after')
     const seconds = /^\d{1,10}$/.test(retry ?? '') ? retry! : undefined
     throw new FigmaError(
       seconds ? `Figma rate limit. Retry in ${seconds} seconds.` : 'Figma rate limit. Try later.',
       429,
-      seconds,
+      { retryAfter: seconds },
     )
   }
   if (!response.ok) throw new FigmaError('Figma could not open this file. Check the link and file permissions.', 422)
@@ -53,7 +60,7 @@ async function get<T>(path: string, token: string): Promise<T> {
 
 async function connectionStatus(userId: string) {
   const [connection] = await db.select({ expiresAt: integrations.expiresAt }).from(integrations).where(owned(userId))
-  return { connected: !!connection, refused: connection?.expiresAt === 0 }
+  return { connected: !!connection, refused: connection?.expiresAt === 0, expired: hasExpired(connection?.expiresAt) }
 }
 
 async function connect(userId: string, token: string) {
@@ -86,8 +93,9 @@ function figmaLink(raw: string) {
 
 async function figmaReader(userId: string) {
   const [connection] = await db.select().from(integrations).where(owned(userId))
-  if (!connection) throw new FigmaError('Connect Figma in Integrations first.', 409)
-  if (connection.expiresAt === 0) throw new FigmaError(reconnect, 403)
+  if (!connection) throw new FigmaError('Connect Figma in Integrations first.', 409, { recovery: 'reconnect' })
+  if (connection.expiresAt === 0 || hasExpired(connection.expiresAt))
+    throw new FigmaError(reconnect, 403, { recovery: 'reconnect' })
   return async <T>(path: string) => {
     try {
       return await get<T>(path, connection.accessToken)
@@ -103,7 +111,9 @@ async function figmaReader(userId: string) {
             .set({ expiresAt: 0 })
             .where(and(owned(userId), eq(integrations.connectedAt, connection.connectedAt)))
         if (!refused)
-          throw new FigmaError('Figma denied access. Check file sharing and the file_content:read scope.', 403)
+          throw new FigmaError('Figma denied access. Check file sharing and the file_content:read scope.', 403, {
+            recovery: 'access_denied',
+          })
       }
       throw error
     }
@@ -375,7 +385,9 @@ const message = (error: unknown) =>
   error instanceof FigmaError ? error.message : 'Figma import could not finish. Try again.'
 function replyError(res: express.Response, error: unknown) {
   if (error instanceof FigmaError && error.retryAfter) res.set('Retry-After', error.retryAfter)
-  return res.status(error instanceof FigmaError ? error.status : 500).json({ error: message(error) })
+  return res
+    .status(error instanceof FigmaError ? error.status : 500)
+    .json({ error: message(error), recovery: error instanceof FigmaError ? error.recovery : undefined })
 }
 
 export const figmaExtension: ServerExtension = {

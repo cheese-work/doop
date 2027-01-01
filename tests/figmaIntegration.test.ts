@@ -168,11 +168,13 @@ describe('Figma connection and frame browser', () => {
     expect(await listed.json()).toEqual({ frames: [{ id: '1:2', name: 'Example screen' }] })
   })
 
-  it('surfaces an expired token on the connection card', async () => {
+  it('reports provider refusal when the stored token has no known expiry', async () => {
     provider()
     await connect()
     provider(403, 403)
-    expect((await list()).status).toBe(403)
+    const denied = await list()
+    expect(denied.status).toBe(403)
+    expect(await denied.json()).toMatchObject({ recovery: 'reconnect' })
     const result = await request('/api/integrations')
     expect(await result.json()).toMatchObject({ figma: { connected: true, refused: true } })
   })
@@ -395,6 +397,26 @@ describe('Figma connection and frame browser', () => {
         expect.soft(html, name).toMatch(new RegExp(`<img src="/a/[^"]+[.]png" alt="${name}"`))
       }
     }
+  })
+
+  it('reports a known stored expiry and a replacement clears it', async () => {
+    provider()
+    await connect()
+    await db.execute(sql`UPDATE integrations SET expires_at = 1 WHERE provider = 'figma'`)
+    const status = await request('/api/integrations')
+    expect(await status.json()).toMatchObject({ figma: { connected: true, expired: true, refused: false } })
+    expect(await (await list()).json()).toMatchObject({ recovery: 'reconnect' })
+    await connect()
+    expect(await (await request('/api/integrations')).json()).toMatchObject({ figma: { expired: false } })
+  })
+
+  it('reports file access denial without invalidating a working token', async () => {
+    provider(403)
+    await connect()
+    const result = await list()
+    expect(result.status).toBe(403)
+    expect(await result.json()).toMatchObject({ recovery: 'access_denied' })
+    expect(await (await request('/api/integrations')).json()).toMatchObject({ figma: { refused: false } })
   })
 
   it('preserves Retry-After on rate limiting', async () => {
