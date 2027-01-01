@@ -1,9 +1,9 @@
-# Cooper branch pages
+# Branch pages design lock
 
-[Cheese picked this design](https://multica.congvc.dev/rc/issues/RC-1537#comment-01a2d14f-d504-761d-a970-84ac9bdf91f4) after [independent UX PASS](https://multica.congvc.dev/rc/issues/RC-1537#comment-01a2d14b-995a-7c25-861f-2c435db4c682) on snapshot `3KLmLaSgRl`, canvas `TgQKWNP_e3`, page `nqTZtcM0k2`.
+Snapshot `3KLmLaSgRl` on canvas `TgQKWNP_e3`, page `nqTZtcM0k2`.
 
-[Canvas index](https://doop.congvc.dev/c/TgQKWNP_e3/proto?frame=9pYVx5WE2W) · [1440 px](https://doop.congvc.dev/c/TgQKWNP_e3/proto?frame=TY5StgHgyd) · [390 px](https://doop.congvc.dev/c/TgQKWNP_e3/proto?frame=aK9D4TS1Om)
+- [Owner pick](https://multica.congvc.dev/rc/issues/RC-1537#comment-01a2d14f-d504-761d-a970-84ac9bdf91f4)
+- [Independent UX PASS](https://multica.congvc.dev/rc/issues/RC-1537#comment-01a2d14b-995a-7c25-861f-2c435db4c682)
+- [Authenticated exports and screen notes](https://multica.congvc.dev/rc/issues/RC-1537#comment-01a2d15f-f2f9-7182-bd9f-2929e048df0c)
 
-The 49 HTML files are Doop's composed exports. Doop supplies prototype navigation. [LOCK.json](LOCK.json) records both source and export hashes. [Screen notes](screens/) describe the five flows.
-
-The approved implementation details use the workflow icon for custom flows, append new pages, and show the same app / branch label for both flow rows.
+[LOCK.json](LOCK.json) lists all 49 frame IDs and both the stored-source and composed-export SHA-256 hashes. The attachment holds the original HTML bytes and the five screen notes. Use the frame IDs on the design canvas for prototype navigation.
