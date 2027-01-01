@@ -1099,11 +1099,13 @@ class Store {
         issueSource: _source,
         ledger: _ledger,
         finished: _finished,
+        mount,
         ...page
       }) => {
         const kept = current.find((p) => p.id === page.id)
         return {
           ...page,
+          ...((kept ? kept.mount : mount) ? { mount: kept ? kept.mount : mount } : {}),
           ...(kept?.ledger ? { ledger: true as const } : {}),
           ...(kept?.finished ? { finished: kept.finished } : {}),
           ...(kept?.startFrameId ? { startFrameId: kept.startFrameId } : {}),

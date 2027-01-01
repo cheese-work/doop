@@ -207,7 +207,15 @@ export interface CommunityItem {
   frames: { id: string; name: string; width: number; height: number }[]
 }
 
+export interface PageMount {
+  kind: 'branch' | 'flow'
+  app: string
+  branch: string
+}
+
 export interface CanvasPageInfo {
+  /** The app and branch recorded when a branch page or custom flow is created. */
+  mount?: PageMount
   id: string
   name: string
   /** the frame this page's prototype flow starts on (shared/prototype.ts).

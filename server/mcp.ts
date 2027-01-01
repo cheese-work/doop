@@ -11,6 +11,7 @@ import { DEFAULT_COMPILE_TOOL_NAME, extraCompileToolNames, registerMountCompileT
 import { registerMountFormatTool } from './mountFormat.ts'
 import { registerMountSwitchTool } from './mountSwitchTool.ts'
 import { mountNames, mountRef } from '../shared/mountSwitch.ts'
+import { findBranchPage, samePageMount } from '../shared/mountPages.ts'
 import { transaction } from './journal.ts'
 import { frameSource, withPageSources, withRepositories } from './mountSource.ts'
 import { mountCopyWarning } from './mountCopy.ts'
@@ -2506,21 +2507,19 @@ export function buildMcpServer(
         try {
           frame = transaction(() => {
             let targetPageId = requested
-            if (names && canvasPages(current).some((page) => page.id === requested)) {
-              const refs = (id: string) => pageFrames(current, id).flatMap((frame) => mountRef(frame.html) ?? [])
-              const matches = (ref: { app: string; branch: string }) =>
-                ref.app === names.app && ref.branch === names.branch
-              const visible = refs(requested)
-              if (visible.some((ref) => !matches(ref))) {
-                const existing = canvasPages(current).find((page) => {
-                  if (page.finished || page.ledger || page.id === ARCHIVE_PAGE_ID) return false
-                  const sources = refs(page.id)
-                  return sources.length > 0 && sources.every(matches)
-                })
+            const page = canvasPages(current).find((entry) => entry.id === requested)
+            if (names && page) {
+              const refs = pageFrames(current, requested).flatMap((frame) => mountRef(frame.html) ?? [])
+              const different = page.mount
+                ? !samePageMount(page.mount, names)
+                : refs.some((ref) => !samePageMount(ref, names))
+              if (different) {
                 const target =
-                  existing ??
-                  actions.createCanvasPage(canvasId, `${names.app} / ${names.branch}`.slice(0, MAX_PAGE_NAME), actor)
-                    ?.page
+                  findBranchPage(current, names) ??
+                  actions.createCanvasPage(canvasId, `${names.app} / ${names.branch}`.slice(0, MAX_PAGE_NAME), actor, {
+                    kind: 'branch',
+                    ...names,
+                  })?.page
                 if (!target) return undefined
                 targetPageId = target.id
               }
