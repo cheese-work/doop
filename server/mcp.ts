@@ -10,7 +10,8 @@ import { SourceRefSchema } from '../shared/comments.ts'
 import { DEFAULT_COMPILE_TOOL_NAME, extraCompileToolNames, registerMountCompileTool } from './mountCompile.ts'
 import { registerMountFormatTool } from './mountFormat.ts'
 import { registerMountSwitchTool } from './mountSwitchTool.ts'
-import { mountNames, otherMountBranch } from '../shared/mountSwitch.ts'
+import { mountNames, mountRef } from '../shared/mountSwitch.ts'
+import { transaction } from './journal.ts'
 import { frameSource, withPageSources, withRepositories } from './mountSource.ts'
 import { mountCopyWarning } from './mountCopy.ts'
 import { fetchMountedApps, MOUNT_FRAME_DEFAULT_SIZE, mountFrameFromInput, verifyMountPublished } from './mountFrames.ts'
@@ -19,7 +20,14 @@ import { createHash } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { db } from './db/index.ts'
 import * as authSchema from './db/auth-schema.ts'
-import { ARCHIVE_PAGE_ID, canvasPages, defaultWritePageId, MAX_CANVAS_NAME, pageFrames } from '../shared/pages.ts'
+import {
+  ARCHIVE_PAGE_ID,
+  canvasPages,
+  defaultWritePageId,
+  MAX_CANVAS_NAME,
+  MAX_PAGE_NAME,
+  pageFrames,
+} from '../shared/pages.ts'
 import { normalizePageBackground } from '../shared/pageBackground.ts'
 import { MULTICA_TASK_HEADER, parseMulticaTaskId } from '../shared/pageIssue.ts'
 import { attestPage } from './designAttestations.ts'
@@ -2443,7 +2451,7 @@ export function buildMcpServer(
       title: 'Put a mounted screen on a canvas',
       _meta: previewMeta('Mounting the screen…', 'Screen mounted'),
       description:
-        'Create, or update, a frame that shows a hosted app screen live. mountUrl is a same-origin path under /api/mounts/ (take it from list_mounted_apps); anything else is refused. Without frameId a new frame is created each call (default 390x844, auto-placed unless x/y are given), so do not retry a call that succeeded; with frameId that frame is retitled, repointed, moved and resized in place, and its HTML is replaced. screen picks the screen inside the app (adds ?screen=). Fails closed: a mount that is not published (the host answers 404 for its meta.json), a mount host that cannot be reached, or a screen the mount does not list is an error that names the published mounts and screens, and no frame is written.',
+        'Create, or update, a frame that shows a hosted app screen live. mountUrl is a same-origin path under /api/mounts/ (take it from list_mounted_apps); anything else is refused. Inserts from another app or branch use its existing page or append a new one. Without frameId a new frame is created each call (default 390x844, auto-placed unless x/y are given), so do not retry a call that succeeded; with frameId that frame is retitled, repointed, moved and resized in place, and its HTML is replaced. screen picks the screen inside the app (adds ?screen=). Fails closed: a mount that is not published (the host answers 404 for its meta.json), a mount host that cannot be reached, or a screen the mount does not list is an error that names the published mounts and screens, and no frame is written.',
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         canvasId: z.string(),
@@ -2490,32 +2498,48 @@ export function buildMcpServer(
       const actor = actorFrom(agent_name)
       let frame: Frame | undefined
       if (frameId === undefined) {
-        const targetPageId = pageId ?? defaultWritePageId(canvas)
-        if (!targetPageId) return err(NO_OPEN_PAGE)
-        const names = mountNames(built.mountUrl)
-        if (names && !allowSecondBranch) {
-          await store.loadPages(canvasId, [targetPageId])
-          const shown = otherMountBranch(pageFrames(canvas, targetPageId), names.app, names.branch)
-          if (shown)
-            return err(
-              `this page already shows ${names.app} / ${shown}, so no frame was added. Call switch_mount_branch to move those screens to ${names.branch} in place, or pass allowSecondBranch: true to compare both side by side.`,
-            )
-        }
+        const names = allowSecondBranch ? null : mountNames(built.mountUrl)
+        const current = await store.loadPages(canvasId, names ? 'all' : [])
+        if (!current) return noCanvas(canvasId)
+        const requested = pageId ?? defaultWritePageId(current)
+        if (!requested) return err(NO_OPEN_PAGE)
         try {
-          frame = actions.createFrame(
-            canvasId,
-            {
-              name: title,
-              pageId: targetPageId,
-              html: built.html,
-              x,
-              y,
-              width: width ?? MOUNT_FRAME_DEFAULT_SIZE.width,
-              height: height ?? MOUNT_FRAME_DEFAULT_SIZE.height,
-            },
-            actor,
-            { kind: 'new' },
-          )
+          frame = transaction(() => {
+            let targetPageId = requested
+            if (names && canvasPages(current).some((page) => page.id === requested)) {
+              const refs = (id: string) => pageFrames(current, id).flatMap((frame) => mountRef(frame.html) ?? [])
+              const matches = (ref: { app: string; branch: string }) =>
+                ref.app === names.app && ref.branch === names.branch
+              const visible = refs(requested)
+              if (visible.some((ref) => !matches(ref))) {
+                const existing = canvasPages(current).find((page) => {
+                  if (page.finished || page.ledger || page.id === ARCHIVE_PAGE_ID) return false
+                  const sources = refs(page.id)
+                  return sources.length > 0 && sources.every(matches)
+                })
+                const target =
+                  existing ??
+                  actions.createCanvasPage(canvasId, `${names.app} / ${names.branch}`.slice(0, MAX_PAGE_NAME), actor)
+                    ?.page
+                if (!target) return undefined
+                targetPageId = target.id
+              }
+            }
+            return actions.createFrame(
+              canvasId,
+              {
+                name: title,
+                pageId: targetPageId,
+                html: built.html,
+                x,
+                y,
+                width: width ?? MOUNT_FRAME_DEFAULT_SIZE.width,
+                height: height ?? MOUNT_FRAME_DEFAULT_SIZE.height,
+              },
+              actor,
+              { kind: 'new' },
+            )
+          })
         } catch (e) {
           return refusalOf(e)
         }

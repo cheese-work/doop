@@ -646,18 +646,21 @@ describe('switch_mount_branch (RC-619)', () => {
   }
   const framesNow = () => store.getCanvas('c1')!.frames
 
-  it('will not add a second branch of an app already on the page: it offers the switch instead', async () => {
+  it('appends a page for another branch and reuses it on the next insert', async () => {
     const { client, close } = await setup()
     try {
-      const args = { canvasId: 'c1', title: 'Cart', mountUrl: NEXT, screen: 'Cart' }
-      const r = await call(client, 'upsert_mount_frame', args)
-      expect(r.isError).toBe(true)
-      expect(r.raw).toMatch(/already shows shop \/ design-cart.*switch_mount_branch/s)
-      expect(framesNow()).toHaveLength(1)
+      const before = { ...framesNow()[0]! }
+      const args = { canvasId: 'c1', pageId: before.pageId, title: 'Cart', mountUrl: NEXT, screen: 'Cart' }
+      const inserted = await call(client, 'upsert_mount_frame', args)
+      expect(inserted.isError).toBe(false)
+      const page = store.getCanvas('c1')!.pages!.at(-1)!
+      expect(page.name).toBe('shop / next')
+      expect(inserted.parsed.frame).toMatchObject({ pageId: page.id })
+      expect(framesNow().find((frame) => frame.id === before.id)).toEqual(before)
 
-      const anyway = await call(client, 'upsert_mount_frame', { ...args, allowSecondBranch: true })
-      expect(anyway.isError).toBe(false)
-      expect(framesNow()).toHaveLength(2)
+      const again = await call(client, 'upsert_mount_frame', { ...args, title: 'Home', screen: 'Home' })
+      expect(again.parsed.frame).toMatchObject({ pageId: page.id })
+      expect(store.getCanvas('c1')!.pages).toHaveLength(3)
     } finally {
       await close()
     }
