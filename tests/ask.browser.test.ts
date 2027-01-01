@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
-import { pagePerTest } from './browser'
-import { canvasFrame, openCanvasPage } from './canvasPageFixture'
+import { fixtureUrl, pagePerTest } from './browser'
+import { canvasFrame, openCanvasPage, prepareCanvasPage, showCanvasPage } from './canvasPageFixture'
 const pages = pagePerTest()
 it.each([1440, 390, 901, 1023, 1024, 1152, 1280, 1366])(
   'keeps the original Ask at %i',
@@ -223,3 +223,46 @@ it.each(['stay', 'pan away', 'switch pages', 'retry from Activity'])(
   },
   20000,
 )
+
+it('double-clicks the intended text when the Ask row opens with docked panels', async () => {
+  const page = await pages.open()
+  await page.setViewport({ width: 1280, height: 900 })
+  await prepareCanvasPage(page)
+  await page.goto(fixtureUrl('canvasPage.html'))
+  await page.evaluate(() => localStorage.setItem('doop:panel-layout', 'docked'))
+  const frame = {
+    ...canvasFrame({ id: 'copy', name: 'Copy', x: 0, y: 0, width: 320, height: 360 }),
+    html: '<body style="margin:0;font:24px/52px sans-serif"><p id="alpha" style="margin:0">Alpha line</p><p id="bravo" style="margin:0">Bravo line</p></body>',
+  }
+  await showCanvasPage(page, [frame])
+  await page.evaluate(() => window.canvasPageHarness.connect())
+  await page.waitForFunction(() => window.canvasPageHarness.viewport().x !== 0)
+  await page.evaluate(() => {
+    window.canvasPageHarness.setViewport(170, 180, 1)
+  })
+  await page.waitForFunction(
+    () => document.querySelector('[data-frame-surface]')?.getBoundingClientRect().width === 320,
+  )
+  const iframe = await page.waitForSelector('iframe[title="Copy"]', { visible: true })
+  const doc = (await iframe!.contentFrame())!
+  const bravo = await doc.waitForSelector('#bravo', { visible: true })
+  const before = (await iframe!.boundingBox())!
+  const line = (await bravo!.boundingBox())!
+  const x = line.x + 35
+  const y = line.y + line.height / 2
+
+  await page.mouse.click(x, y)
+  const field = 'textarea[placeholder="Ask for a change"]'
+  await page.waitForSelector(field, { visible: true })
+  expect.soft((await iframe!.boundingBox())!.y).toBeCloseTo(before.y)
+  // The second press lands at the same screen coordinates as the first.
+  const session = await page.createCDPSession()
+  const secondPress = { x, y, button: 'left' as const, clickCount: 2 }
+  await session.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...secondPress })
+  await session.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...secondPress })
+  await session.detach()
+  const editing = await doc.waitForSelector('[contenteditable="true"]', { visible: true, timeout: 3000 })
+  if (process.env.ASK_PROOF) await page.screenshot({ path: `${process.env.ASK_PROOF}/docked-edit-1280.png` })
+  await page.evaluate(() => localStorage.removeItem('doop:panel-layout'))
+  expect(await editing!.evaluate((el) => el.textContent)).toBe('Bravo line')
+})
