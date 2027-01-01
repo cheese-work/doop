@@ -360,6 +360,7 @@ export const panels = {
   importTitle: 'Import into Doop',
   importLede: 'Pick a source. Imports that find several pages or frames show a review before anything lands.',
   importSoon: 'Soon',
+  importFigmaBlurb: 'Import editable frames from a Figma Design link.',
   importWebsite: 'Website',
   importWebsiteBlurb: 'One page, or discover a whole site.',
   importLiveApp: 'Live app',

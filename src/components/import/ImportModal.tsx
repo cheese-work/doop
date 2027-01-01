@@ -35,6 +35,7 @@ export function ImportModal({
   installError,
   initialSource = null,
   onClose,
+  onFigma,
   onDone,
   onImporting,
   onQueued,
@@ -46,6 +47,7 @@ export function ImportModal({
   /** open straight on this source's screen (Home's picker already chose) */
   initialSource?: string | null
   onClose: () => void
+  onFigma: () => void
   onDone: (frameIds: string[], failedCount: number, keepOpen?: boolean) => void
   /** an integration's import runs on as a task: frames land while the canvas is open */
   onImporting: (frameCount: number) => void
@@ -454,7 +456,13 @@ export function ImportModal({
         ) : !discovery ? (
           <>
             {source === null ? (
-              <SourcePicker onPick={setSource} sources={importSources()} />
+              <SourcePicker
+                onPick={(id) => {
+                  if (id === 'figma') onFigma()
+                  else setSource(id)
+                }}
+                sources={importSources(t)}
+              />
             ) : source === 'website' ? (
               <>
                 <ImportStepHeader

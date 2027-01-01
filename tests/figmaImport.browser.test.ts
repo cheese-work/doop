@@ -6,6 +6,19 @@ import { canvasFrame, prepareCanvasPage, showCanvasPage } from './canvasPageFixt
 describe.skipIf(!findBrowserPath())('Figma toolbar', { timeout: 30_000 }, () => {
   const pages = pagePerTest()
 
+  it('opens the inline panel on the new canvas route from Home', async () => {
+    const page = await pages.open()
+    await prepareCanvasPage(page)
+    await showCanvasPage(
+      page,
+      [canvasFrame({ id: 'fixture', name: 'Fixture', x: 0, y: 0, width: 320, height: 480 })],
+      '?import=figma',
+    )
+    await page.waitForSelector('[data-figma-import]', { visible: true, timeout: 5000 })
+    expect(await page.$('[role="dialog"]')).toBeNull()
+    expect(new URL(page.url()).searchParams.has('import')).toBe(false)
+  })
+
   for (const width of [1440, 390]) {
     it(`selects Figma frames in the canvas navigation at ${width}px`, async () => {
       const page = await pages.open()
@@ -31,9 +44,28 @@ describe.skipIf(!findBrowserPath())('Figma toolbar', { timeout: 30_000 }, () => 
       const link = 'https://www.figma.com/design/NeutralFixture/Demo'
       const bar = '[data-slot="top-bar"]'
       const figma = '[data-figma-import]'
-      await page.locator(`${bar} button ::-p-text(Figma)`).click()
+      expect(
+        await page.$eval(bar, (element) =>
+          [...element.querySelectorAll('button')].some((button) => button.textContent?.trim() === 'Figma'),
+        ),
+      ).toBe(false)
+      if (width === 390) await page.locator(`${bar} button[aria-label="Canvas actions"]`).click()
+      const trigger = await page.waitForFunction(() =>
+        [...document.querySelectorAll('button')].find(
+          (button) => button.getBoundingClientRect().width && button.textContent?.trim() === 'Import',
+        ),
+      )
+      const button = await trigger.asElement()?.toElement('button')
+      expect(button).toBeDefined()
+      await button?.click()
+      if (width === 1440) {
+        await page.locator('[role="dialog"] button ::-p-text(Website)').click()
+        await page.waitForSelector('#import-url', { visible: true })
+        await page.locator('[role="dialog"] button ::-p-text(Back)').click()
+      }
+      await page.locator('[role="dialog"] button ::-p-text(Figma)').click()
       await page.waitForSelector(`${bar} ${figma}`, { visible: true })
-      expect(await page.$('[role="dialog"]')).toBeNull()
+      await page.waitForSelector('[role="dialog"]', { hidden: true })
       await page.locator(`${figma} input`).fill(link)
       await page.locator(`${figma} button[type="submit"]`).click()
       await page.locator(`${figma} button ::-p-text(Example screen)`).click()
@@ -43,11 +75,14 @@ describe.skipIf(!findBrowserPath())('Figma toolbar', { timeout: 30_000 }, () => 
       if (process.env.FIGMA_SHOT) await page.screenshot({ path: `${process.env.FIGMA_SHOT}-${width}.png` })
       await page.locator(`${figma} button[type="submit"]`).click()
       await page.waitForFunction(() =>
-        document.querySelector('[data-figma-import] [role="status"]')?.textContent?.includes('Imported 1.'),
+        document.querySelector('[data-figma-job] [role="status"]')?.textContent?.includes('Imported 1.'),
       )
       expect(bodies[1]).toMatchObject({ url: link, frame_ids: ['1:2'] })
       await page.locator(`${figma} button ::-p-text(Close)`).click()
-      expect(await page.$(figma)).toBeNull()
+      await page.waitForSelector(figma, { hidden: true })
+      await page.locator('[data-figma-job] button').click()
+      await page.waitForSelector(figma, { visible: true })
+      expect(bodies).toHaveLength(2)
     })
   }
 })

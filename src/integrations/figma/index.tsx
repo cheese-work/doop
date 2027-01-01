@@ -1,5 +1,5 @@
 import { BarPill } from '../../components/TopBar'
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
 import { ApiError, req, type IntegrationsStatus } from '../../lib/api'
@@ -86,14 +86,30 @@ export function FigmaCard({
 type Choice = { id: string; name: string }
 type ImportResult = { frames?: Choice[]; imported?: Choice[]; skipped?: number; fallbacks?: Choice[] }
 
-export function FigmaBar({ canvasId, pageId, close }: { canvasId: string; pageId?: string; close: () => void }) {
+export function FigmaBar({
+  canvasId,
+  pageId,
+  open,
+  onOpenChange,
+}: {
+  canvasId: string
+  pageId?: string
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
+  const input = useRef<HTMLInputElement>(null)
+  const [url, setUrl] = useState('')
+  useEffect(() => {
+    if (!open) return
+    const frame = requestAnimationFrame(() => input.current?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [open])
   const [busy, setBusy] = useState(false)
   const [frames, setFrames] = useState<Choice[]>([])
   const [selected, setSelected] = useState<string[]>([])
   const [status, setStatus] = useState('')
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const url = new FormData(event.currentTarget).get('url')
     setBusy(true)
     try {
       const result = await req<ImportResult>(
@@ -118,50 +134,91 @@ export function FigmaBar({ canvasId, pageId, close }: { canvasId: string; pageId
       setBusy(false)
     }
   }
+  if (!open && !busy && !status) return null
   return (
-    <BarPill data-figma-import className="w-full min-w-0 gap-2">
-      <form onSubmit={(event) => void submit(event)} className="flex min-w-0 flex-1 items-center gap-2">
-        <Input
-          aria-label="Figma link"
-          placeholder="Figma link"
-          className={frames.length ? 'max-sm:hidden' : undefined}
-          required
-          disabled={busy}
-          name="url"
-          onChange={() => {
-            setFrames([])
-            setSelected([])
-          }}
-        />
-        <Button type="submit" size="sm" disabled={busy || (frames.length > 0 && !selected.length)}>
-          {busy ? 'Importing…' : selected.length ? `Import ${selected.length}` : 'Import'}
-        </Button>
-      </form>
-      <div
-        aria-label="Choose up to 25 frames"
-        className="flex min-w-0 max-w-1/2 gap-1 overflow-x-auto whitespace-nowrap"
-      >
-        {frames.map(({ id, name }) => (
-          <Button
-            key={id}
-            size="sm"
-            variant={selected.includes(id) ? 'default' : 'bare'}
-            aria-pressed={selected.includes(id)}
-            disabled={busy || (selected.length >= 25 && !selected.includes(id))}
-            onClick={() =>
-              setSelected((before) => (before.includes(id) ? before.filter((item) => item !== id) : [...before, id]))
-            }
-          >
-            {name}
-          </Button>
-        ))}
-      </div>
-      <span role="status" title={status} className="min-w-0 max-w-1/4 overflow-x-auto whitespace-nowrap text-label">
-        {status}
-      </span>
-      <Button variant="bare" size="sm" onClick={close}>
-        Close
-      </Button>
-    </BarPill>
+    <div className="pointer-events-none! absolute inset-x-0 top-full flex flex-col items-start">
+      {(busy || status) && (
+        <BarPill
+          data-figma-job
+          className="pointer-events-auto mx-3 h-auto min-h-9 max-w-[calc(100%-1.5rem)] gap-2 px-3 py-1"
+        >
+          <span role="status" className="min-w-0 text-label">
+            {busy ? 'Importing from Figma…' : status}
+          </span>
+          {!open && (
+            <Button variant="bare" size="sm" onClick={() => onOpenChange(true)}>
+              View import
+            </Button>
+          )}
+        </BarPill>
+      )}
+      {open && (
+        <section
+          data-figma-import
+          aria-label="Import from Figma"
+          className="pointer-events-auto w-full border-y border-line-soft bg-surface"
+        >
+          <div className="mx-auto grid max-h-[60dvh] max-w-5xl gap-3 overflow-y-auto px-3.5 py-4 md:px-6">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-heading font-semibold text-ink">Import from Figma</h2>
+                <p className="mt-1 text-copy text-ink-soft">Paste a link to a frame, section, page or file.</p>
+              </div>
+              <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
+                Close
+              </Button>
+            </div>
+            <a href="/integrations" target="_blank" rel="noreferrer" className="w-fit text-label underline">
+              Manage Figma connection
+            </a>
+            <form onSubmit={(event) => void submit(event)} className="grid gap-3">
+              <label className="grid max-w-2xl gap-1 text-copy">
+                Figma link
+                <Input
+                  ref={input}
+                  placeholder="https://www.figma.com/design/…"
+                  required
+                  disabled={busy}
+                  value={url}
+                  onChange={(event) => {
+                    setUrl(event.target.value)
+                    setFrames([])
+                    setSelected([])
+                  }}
+                />
+              </label>
+              {frames.length > 0 && (
+                <div aria-label="Choose up to 25 frames" className="flex flex-wrap gap-1">
+                  {frames.map(({ id, name }) => (
+                    <Button
+                      key={id}
+                      size="sm"
+                      variant={selected.includes(id) ? 'default' : 'bare'}
+                      aria-pressed={selected.includes(id)}
+                      disabled={busy || (selected.length >= 25 && !selected.includes(id))}
+                      onClick={() =>
+                        setSelected((before) =>
+                          before.includes(id) ? before.filter((item) => item !== id) : [...before, id],
+                        )
+                      }
+                    >
+                      {name}
+                    </Button>
+                  ))}
+                </div>
+              )}
+              <Button
+                type="submit"
+                variant="primary"
+                className="md:justify-self-start"
+                disabled={busy || (frames.length > 0 && !selected.length)}
+              >
+                {busy ? 'Importing…' : selected.length ? `Import ${selected.length}` : 'Import'}
+              </Button>
+            </form>
+          </div>
+        </section>
+      )}
+    </div>
   )
 }

@@ -364,6 +364,7 @@ export const panels: Catalog['panels'] = {
   importLede:
     'Escolha uma origem. Importações que encontram várias páginas ou frames mostram uma revisão antes de qualquer coisa entrar.',
   importSoon: 'Em breve',
+  importFigmaBlurb: 'Importe frames editáveis de um link do Figma Design.',
   importWebsite: 'Site',
   importWebsiteBlurb: 'Uma página, ou descubra um site inteiro.',
   importLiveApp: 'App ao vivo',

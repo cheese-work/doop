@@ -327,7 +327,6 @@ export function CanvasPage({
   /* ⌘. acts only over the canvas view, outside PresentMode */
   const hideUiActive = canHideUi({ view: 'canvas', presenting: !!presenting })
   const activePageId = useStore((s) => s.activePageId)
-  const [showFigma, setShowFigma] = useState(false)
   /* Play starts on the selected frame, or on the page's flow start */
   const playFrom = useMemo(
     () => presentStartFrame(canvas, selectedId, activePageId),
@@ -356,7 +355,7 @@ export function CanvasPage({
     return err
   })
   /* ?import=<source> (Home's Import picker, on the canvas it just made) opens
-     the import modal on that source's screen (`1` for the picker itself); the
+     that source directly (`1` for the picker itself); the
      flag comes off the URL once the page is up, the same way ?connect=1 does —
      stripping it in the initializer loses it to the remount that follows the
      canvas load */
@@ -367,7 +366,10 @@ export function CanvasPage({
     url.searchParams.delete('import')
     history.replaceState(history.state, '', `${url.pathname}${url.search}${url.hash}`)
   }, [])
-  const [showImport, setShowImport] = useState(!!ghInstallPass || !!ghInstallError || !!importRequested)
+  const [showFigma, setShowFigma] = useState(importRequested === 'figma')
+  const [showImport, setShowImport] = useState(
+    !!ghInstallPass || !!ghInstallError || (!!importRequested && importRequested !== 'figma'),
+  )
   const [exporting, setExporting] = useState<{ frames: Frame[]; selected: string[]; format?: 'pdf' } | null>(null)
   const [showMobileActions, setShowMobileActions] = useState(false)
   const [showMobileLayers, setShowMobileLayers] = useState(false)
@@ -1063,19 +1065,10 @@ export function CanvasPage({
         className={cn(
           'has-[[data-mount-branch-control]]:[&>div:first-child]:max-w-[var(--mounted-title-max,27%)] max-sm:has-[[data-mount-branch-pill=open]]:[--mounted-title-max:20%] max-sm:has-[[data-mount-branch-result=with-new]]:[--mounted-title-max:15%] md:[--mounted-title-max:min(34%,330px)]',
           goOpen && 'md:[--mounted-title-max:none]',
-          showFigma && !readOnly && !guest && '[&>*:not([data-figma-import])]:hidden',
           uiHidden && 'hidden',
         )}
         style={rulerInset ? { top: rulerInset, left: rulerInset } : undefined}
       >
-        {showFigma && !readOnly && !guest && (
-          <FigmaBar
-            key={canvasId}
-            canvasId={canvasId}
-            pageId={activePageId ?? undefined}
-            close={() => setShowFigma(false)}
-          />
-        )}
         <div className={cn('flex min-w-0 items-center gap-2', goOpen && 'md:relative md:flex-1')}>
           <BarPill
             className={cn(
@@ -1114,11 +1107,6 @@ export function CanvasPage({
               <Badge tone="outline" title={t('canvas.readOnlyBadgeTitle')}>
                 {role === 'comment' ? t('canvas.canComment') : t('canvas.viewOnly')}
               </Badge>
-            )}
-            {!readOnly && !guest && !goOpen && (
-              <Button variant="bare" size="sm" onClick={() => setShowFigma(true)}>
-                Figma
-              </Button>
             )}
             {!goOpen && <CanvasIdMenu canvasId={canvasId} onCopied={showToast} />}
             {connected ? (
@@ -1283,6 +1271,15 @@ export function CanvasPage({
             </Button>
           </Tooltip>
         </div>
+        {!readOnly && !guest && (
+          <FigmaBar
+            key={canvasId}
+            canvasId={canvasId}
+            pageId={activePageId ?? undefined}
+            open={showFigma}
+            onOpenChange={setShowFigma}
+          />
+        )}
       </TopBar>
 
       {/* the canvas runs under the transparent top bar to the window's top
@@ -1507,7 +1504,7 @@ export function CanvasPage({
                         setShowImport(true)
                       }}
                     >
-                      <ImportIcon /> {t('canvas.importWebsite')}
+                      <ImportIcon /> {t('canvas.import')}
                     </Button>
                     <Button
                       variant="ghost"
@@ -1727,7 +1724,11 @@ export function CanvasPage({
           canvasId={canvasId}
           installPass={ghInstallPass}
           installError={ghInstallError}
-          initialSource={importRequested && importRequested !== '1' ? importRequested : null}
+          initialSource={importRequested === '1' || importRequested === 'figma' ? null : importRequested}
+          onFigma={() => {
+            setShowImport(false)
+            setShowFigma(true)
+          }}
           onClose={() => {
             setShowImport(false)
             setGhInstallPass(null)
