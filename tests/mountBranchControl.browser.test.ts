@@ -14,11 +14,15 @@ describe.skipIf(!findBrowserPath())('mounted branch navigation', () => {
       ...canvasFrame({ id: 'home', name: 'Home', x: 0, y: 0, width: 390, height: 844 }),
       html: mountMarkerHtml('/api/mounts/apps/sa004/main/?screen=Home'),
     }
+    let pageWrites = 0
+    let screenWrites = 0
     page.on('request', (request) => {
       if (request.method() === 'PUT' && new URL(request.url()).pathname === '/api/canvases/c/pages') {
+        pageWrites++
         const { pages } = JSON.parse(request.postData()!)
         void request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(pages) })
       }
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/canvases/c/frames') screenWrites++
     })
     await prepareCanvasPage(page, {
       '/api/mounts/apps/index.json': [
@@ -26,7 +30,18 @@ describe.skipIf(!findBrowserPath())('mounted branch navigation', () => {
         { app: 'sa004', branch: 'release/1.2.1', screens: ['Home'] },
       ],
     })
-    await showCanvasPage(page, [frame], '', { pages: [{ id: 'main', name: 'SA004 / main' }] })
+    const unopened = {
+      ...canvasFrame({ id: 'release-home', name: 'Home', x: 30, y: 20, width: 390, height: 844 }),
+      pageId: 'release',
+      html: '',
+      mountSource: { app: 'sa004', branch: 'release/1.2.1' },
+    }
+    await showCanvasPage(page, [frame, unopened], '', {
+      pages: [
+        { id: 'main', name: 'SA004 / main' },
+        { id: 'release', name: 'Existing release' },
+      ],
+    })
     const controls = '[data-mount-branch-pill], [data-testid^="mount-branch-"], [data-branch-navigation]'
     const assertScoped = async () => {
       const offenders = await page.$$eval(controls, (elements) =>
@@ -44,6 +59,13 @@ describe.skipIf(!findBrowserPath())('mounted branch navigation', () => {
     }
     await page.locator('[data-slot="pages-panel"] button[aria-label="Add page"]').click()
     await assertScoped()
+    await page.locator('::-p-aria(Branch page)').click()
+    await page.locator('::-p-aria(release/1.2.1)').click()
+    await page.locator('::-p-aria(Open branch page)').click()
+    await page.waitForSelector('[data-page-id="release"] [aria-current="page"]')
+    expect(pageWrites).toBe(0)
+    expect(screenWrites).toBe(0)
+    await page.locator('[data-slot="pages-panel"] button[aria-label="Add page"]').click()
     await page.locator('::-p-aria(Custom flow)').click()
     await page.type('input[aria-label="Page name"]', 'Connection review')
     await page.locator('::-p-aria(release/1.2.1)').click()

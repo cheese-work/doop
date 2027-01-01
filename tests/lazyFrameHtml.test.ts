@@ -18,7 +18,7 @@ vi.mock('../server/db/index.ts', async () => {
 
 const persist = await import('../server/db/persist.ts')
 const { store } = await import('../server/store.ts')
-const { FrameHtmlNotLoadedError, htmlLoaded } = await import('../server/frameHtml.ts')
+const { FrameHtmlNotLoadedError, frameMeta, htmlLoaded } = await import('../server/frameHtml.ts')
 
 const HOUR = 60 * 60_000
 
@@ -249,4 +249,41 @@ it('keeps only the pages a write works on while it runs, and counts only those a
   } finally {
     now.mockRestore()
   }
+})
+
+it('finds an unopened legacy branch from frame metadata after restart', async () => {
+  const { findBranchPage } = await import('../shared/mountPages.ts')
+  const canvas = store.createCanvas('Branch pages', 'owner')
+  const first = canvas.pages![0]!
+  const legacy = { id: 'p-legacy-branch', name: 'Existing branch' }
+  store.setPages(sys, canvas.id, [first, legacy])
+  const frame = store.createFrame(
+    sys,
+    canvas.id,
+    {
+      name: 'Home',
+      pageId: legacy.id,
+      html: '<meta content="/api/mounts/apps/shop/next/?screen=Home" name="doop-extension-mount">',
+    },
+    'owner',
+    { kind: 'new' },
+  )!
+  await persist.saveFrameNow(frame)
+  const restored = (await persist.hydrate()).canvases.find((entry) => entry.id === canvas.id)!
+  const [unloaded] = restored.frames
+  expect(htmlLoaded(unloaded!)).toBe(false)
+  const wire = frameMeta(unloaded!)
+  expect(wire).not.toHaveProperty('html')
+  const client = { ...restored, components: undefined, frames: [{ ...wire, html: '' }] }
+  expect(findBranchPage(client, { app: 'shop', branch: 'next' })?.id).toBe(legacy.id)
+  expect(findBranchPage(client, { app: 'shop', branch: 'main' })).toBeUndefined()
+})
+
+it('copies a custom flow with its recorded source', async () => {
+  const canvas = store.createCanvas('Flow copy', 'owner')
+  const mount = { kind: 'flow' as const, app: 'shop', branch: 'release/1.2' }
+  const flow = { id: 'flow-with-source', name: 'Checkout', mount }
+  store.setPages(sys, canvas.id, [...canvas.pages!, flow])
+  const copied = await store.duplicatePage(sys, canvas.id, flow.id, 'owner')
+  expect(copied?.page).toMatchObject({ name: 'Checkout copy', mount })
 })

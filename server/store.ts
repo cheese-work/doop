@@ -1013,6 +1013,7 @@ class Store {
       name: copyPageName(source.name, names(pages)),
       ...(start ? { startFrameId: start } : {}),
       ...(source.background ? { background: source.background } : {}),
+      ...(source.mount ? { mount: { ...source.mount, kind: 'flow' as const } } : {}),
     }
     /* links within the page follow the copy; links to other pages stay */
     const frames: Frame[] = sourceFrames.map((frame) => ({

@@ -1,5 +1,4 @@
-import { mountRef } from '../../shared/mountSwitch'
-import { findBranchPage, pageMount, pageMountLabel, samePageMount } from '../../shared/mountPages'
+import { findBranchPage, frameMountSource, pageMount, pageMountLabel, samePageMount } from '../../shared/mountPages'
 import { insertMountedScreens } from '../lib/mountedScreens'
 import { AddMountPage, usePageMounts } from './AddMountPage'
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
@@ -72,7 +71,8 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
   const [adding, setAdding] = useState(false)
   const addButton = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
-  const mounts = usePageMounts(canvasId, connected && !!canvas)
+  const hasMounts = !!canvas && (canvas.pages?.some((page) => page.mount) || canvas.frames.some(frameMountSource))
+  const mounts = usePageMounts(canvasId, connected && !!canvas, hasMounts)
   const [finishedOpen, setFinishedOpen] = useState(false)
   const [failure, setFailure] = useState<StateFailure | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
@@ -316,7 +316,7 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
     return task
   }
 
-  const isMountCanvas = mounts.choices.length > 0 || pages.some((page) => pageMount(canvas, page))
+  const isMountCanvas = mounts.bound || hasMounts
   const addBlank = () => {
     const id = nanoid(10)
     return save((current) => [...current, { id, name: `Page ${current.length + 1}` }], id)
@@ -335,21 +335,19 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
     if (!state.canvas || state.canvas.id !== canvasId) return false
     const existing = mount.kind === 'branch' ? findBranchPage(state.canvas, mount) : undefined
     const id = existing?.id ?? nanoid(10)
-    if (existing) state.setActivePage(id)
-    else if (!(await save((current) => [...current, { id, name: name.slice(0, MAX_PAGE_NAME), mount }], id)))
-      return false
+    if (existing) {
+      state.setActivePage(id)
+      closeAdd(id)
+      return true
+    }
+    if (!(await save((current) => [...current, { id, name: name.slice(0, MAX_PAGE_NAME), mount }], id))) return false
     const now = useStore.getState()
     if (now.canvas?.id === canvasId && now.activePageId === id && mount.kind === 'branch') {
       const build = mounts.choices.find((choice) => samePageMount(choice.source, mount))?.build
       if (build) {
-        const frames = pageFrames(now.canvas, id)
-        const installed = new Set(frames.map((frame) => mountRef(frame.html)?.screen))
-        const missing = build.screens.filter((screen) => !installed.has(screen))
-        if (missing.length || (!frames.length && !build.screens.length)) {
-          const created = await insertMountedScreens(canvasId, build, missing, undefined, id)
-          if (created.length < Math.max(missing.length, 1))
-            now.pushNotice('Some screens could not be added. Open the branch from Add page to retry.')
-        }
+        const created = await insertMountedScreens(canvasId, build, build.screens, undefined, id)
+        if (created.length < Math.max(build.screens.length, 1))
+          now.pushNotice('Some screens could not be added. Use Insert Mounted Screen to add them.')
       }
     }
     closeAdd(id)

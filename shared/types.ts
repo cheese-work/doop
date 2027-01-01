@@ -17,6 +17,8 @@ export interface Frame {
   width: number
   height: number
   html: string
+  /** App and branch carried with unloaded frame metadata. */
+  mountSource?: Pick<PageMount, 'app' | 'branch'>
   createdAt: number
   updatedAt: number
   updatedBy: string

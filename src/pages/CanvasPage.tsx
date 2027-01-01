@@ -1,4 +1,4 @@
-import { mountRef } from '../../shared/mountSwitch'
+import { frameMountSource } from '../../shared/mountPages'
 import { CAPTURE_PREFIX, pasteWebCapture } from '../lib/webCapture'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { canEditOpenCanvas, pickedSelectors, roleOf, useStore, type Viewport } from '../lib/store'
@@ -327,7 +327,7 @@ export function CanvasPage({
   const hideUiActive = canHideUi({ view: 'canvas', presenting: !!presenting })
   const activePageId = useStore((s) => s.activePageId)
   const mountPages = useMemo(
-    () => !!canvas && (canvas.pages?.some((page) => page.mount) || canvas.frames.some((frame) => mountRef(frame.html))),
+    () => !!canvas && (canvas.pages?.some((page) => page.mount) || canvas.frames.some(frameMountSource)),
     [canvas],
   )
 

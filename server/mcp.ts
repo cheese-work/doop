@@ -2465,10 +2465,7 @@ export function buildMcpServer(
         height: z.number().positive().optional().describe('Default 844'),
         x: z.number().optional(),
         y: z.number().optional(),
-        allowSecondBranch: z
-          .boolean()
-          .optional()
-          .describe('Add this branch beside another branch of the same app already on the page'),
+        allowSecondBranch: z.boolean().optional().describe('Deprecated. Use a separate branch page.'),
         agent_name: agentName.optional(),
       },
     },
@@ -2488,6 +2485,7 @@ export function buildMcpServer(
     }) => {
       const canvas = canvasFor(canvasId, 'edit')
       if (!canvas) return noCanvas(canvasId)
+      if (allowSecondBranch) return err('A branch has its own page. Repeat the insert without allowSecondBranch.')
       const built = mountFrameFromInput({ mountUrl, screen })
       if (!built.ok) return err(built.error)
       /* fail closed (CHE-13350): a mount that is not published, or a screen it does not have, writes nothing */
@@ -2499,7 +2497,7 @@ export function buildMcpServer(
       const actor = actorFrom(agent_name)
       let frame: Frame | undefined
       if (frameId === undefined) {
-        const names = allowSecondBranch ? null : mountNames(built.mountUrl)
+        const names = mountNames(built.mountUrl)
         const current = await store.loadPages(canvasId, names ? 'all' : [])
         if (!current) return noCanvas(canvasId)
         const requested = pageId ?? defaultWritePageId(current)

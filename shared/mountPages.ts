@@ -4,6 +4,14 @@ import { ARCHIVE_PAGE_ID, canvasPages, pageFrames } from './pages.ts'
 import type { CanvasPageInfo, ClientCanvas, PageMount } from './types.ts'
 
 type Mount = Pick<PageMount, 'app' | 'branch'>
+export function frameMountSource(
+  frame: Pick<ClientCanvas['frames'][number], 'html' | 'mountSource'>,
+): Mount | undefined {
+  if (!frame.html) return frame.mountSource
+  const ref = mountRef(frame.html)
+  return ref ? { app: ref.app, branch: ref.branch } : undefined
+}
+
 type MountCanvas = Pick<ClientCanvas, 'id' | 'pages' | 'frames'>
 
 export function parsePageMount(value: unknown): PageMount | undefined {
@@ -27,7 +35,7 @@ export const samePageMount = (a: Mount, b: Mount) => a.app === b.app && mountSlu
 
 export function pageMount(canvas: MountCanvas, page: CanvasPageInfo): PageMount | undefined {
   if (page.mount) return page.mount
-  const refs = pageFrames(canvas, page.id).flatMap((frame) => mountRef(frame.html) ?? [])
+  const refs = pageFrames(canvas, page.id).flatMap((frame) => frameMountSource(frame) ?? [])
   const [first] = refs
   if (first && refs.every((ref) => samePageMount(first, ref))) {
     return { kind: 'branch', app: first.app, branch: first.branch }

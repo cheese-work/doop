@@ -609,7 +609,6 @@ describe('upsert_mount_frame', () => {
         title: 'Main',
         mountUrl: '/api/mounts/apps/shop/main/',
         screen: 'Anything',
-        allowSecondBranch: true,
       })
       expect(unlisted.isError).toBe(false)
       expect(store.getCanvas('c1')!.frames).toHaveLength(2)
@@ -666,6 +665,27 @@ describe('switch_mount_branch (RC-619)', () => {
     }
   })
 
+  it('refuses an in-place switch on a page with a recorded source', async () => {
+    const { client, close } = await setup()
+    try {
+      const args = { canvasId: 'c1', pageId: 'p1', title: 'Cart', mountUrl: NEXT, screen: 'Cart' }
+      const added = await call(client, 'upsert_mount_frame', args)
+      const { pageId } = added.parsed.frame as { pageId: string }
+      const before = framesNow().map((frame) => ({ ...frame }))
+      const switched = await call(client, 'switch_mount_branch', {
+        canvas_id: 'c1',
+        pageId,
+        app: 'shop',
+        branch: 'design-cart',
+      })
+      expect(switched.isError).toBe(true)
+      expect(switched.raw).toContain('upsert_mount_frame')
+      expect(framesNow()).toEqual(before)
+    } finally {
+      await close()
+    }
+  })
+
   it('switches the same frame in place and reports the new screens without adding them', async () => {
     const { client, close, id } = await setup()
     try {
@@ -704,7 +724,18 @@ describe('switch_mount_branch (RC-619)', () => {
     const { client, close } = await setup()
     try {
       const added = { canvasId: 'c1', title: 'Cart next', mountUrl: NEXT, screen: 'Cart', allowSecondBranch: true }
-      await call(client, 'upsert_mount_frame', added)
+      const refused = await call(client, 'upsert_mount_frame', added)
+      expect(refused.isError).toBe(true)
+      expect(framesNow()).toHaveLength(1)
+      const { mountMarkerHtml } = await import('../shared/mountApps.ts')
+      const { systemContext } = await import('../server/writePolicy.ts')
+      store.createFrame(
+        systemContext(),
+        'c1',
+        { name: added.title, pageId: 'p1', html: mountMarkerHtml(`${NEXT}?screen=Cart`) },
+        OWNER,
+        { kind: 'new' },
+      )
       const before = framesNow().map((f) => f.html)
       const args = { canvas_id: 'c1', app: 'shop', branch: 'next' }
 

@@ -13,20 +13,23 @@ interface Choice {
   build?: MountedApp
 }
 
-export function usePageMounts(canvasId: string, connected: boolean) {
-  const [state, setState] = useState<{ choices: Choice[]; error?: string }>()
+export function usePageMounts(canvasId: string, connected: boolean, hasMounts: boolean) {
+  const [state, setState] = useState<{ choices: Choice[]; bound?: boolean; error?: string }>()
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     if (!connected) return
     const controller = new AbortController()
-    void Promise.all([
-      loadMountedApps(fetch, controller.signal),
-      api.githubBuildChoices(canvasId).then(
-        (result) => result.choices,
-        () => undefined,
-      ),
-    ]).then(
-      ([index, repo]) => {
+    void api
+      .githubBuildChoices(canvasId)
+      .catch(() => undefined)
+      .then(async (result) => {
+        const repo = result?.choices
+        if (controller.signal.aborted) return
+        if (!repo && !hasMounts) {
+          setState({ choices: [] })
+          return
+        }
+        const index = await loadMountedApps(fetch, controller.signal)
         if (controller.signal.aborted) return
         const apps = index.status === 'ok' ? index.apps : []
         const choices: Choice[] = apps.map((build) => ({ source: { app: build.app, branch: build.branch }, build }))
@@ -41,14 +44,14 @@ export function usePageMounts(canvasId: string, connected: boolean) {
             else choices.push({ source, build })
           }
         }
-        setState({ choices, error: index.status === 'error' ? index.message : undefined })
-      },
-      () => {},
-    )
+        setState({ choices, bound: !!repo, error: index.status === 'error' ? index.message : undefined })
+      })
+      .catch(() => {})
     return () => controller.abort()
-  }, [canvasId, connected, attempt])
+  }, [canvasId, connected, hasMounts, attempt])
   return {
     choices: state?.choices ?? [],
+    bound: !!state?.bound,
     error: state?.error,
     loading: !state,
     retry() {

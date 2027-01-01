@@ -18,6 +18,7 @@ import type { ComponentDef, ComponentSnapshot, LibraryComponent } from '../../sh
 import type { DesignToken, TokenType } from '../../shared/designTokens.ts'
 import { parseRunnerPick } from '../../shared/agentRunner.ts'
 import { byStack } from '../../shared/frameStack.ts'
+import { frameMountSource } from '../../shared/mountPages.ts'
 import { unloadHtml } from '../frameHtml.ts'
 import { definitionSerial, restingHtml } from '../frameRest.ts'
 import { WorkBudgetError } from '../workBudget.ts'
@@ -1297,6 +1298,10 @@ const frameMetaColumns = {
   approval: t.frames.approval,
   deletedAt: t.frames.deletedAt,
   archiveOrigin: t.frames.archiveOrigin,
+  // Project only a mount tag. Keep the full document on disk until its page is opened.
+  mountTag: sql<
+    string | null
+  >`substring(${t.frames.html} from ${String.raw`(?i)(<meta(?=[[:space:]])[^>]*[[:space:]]name[[:space:]]*=[[:space:]]*["'](?:doop-extension-mount|doop-mount|doop-missing-screen)["'][^>]*>)`})`,
 }
 
 /* Frame design history: one row per burst boundary (see actions.ts), newest
@@ -2471,10 +2476,12 @@ export async function hydrate(): Promise<Hydrated> {
     return entry
   }
   for (const c of canvasRows) if (c.deletedPages?.length) trashOf(c.id).pages = c.deletedPages
-  for (const { deletedAt, archiveOrigin, ...f } of frameRows) {
+  for (const { deletedAt, archiveOrigin, mountTag, ...f } of frameRows) {
+    const mountSource = mountTag ? frameMountSource({ html: mountTag }) : undefined
     const frame = {
       ...f,
       ...(archiveOrigin ? { archiveOrigin } : {}),
+      ...(mountSource ? { mountSource } : {}),
       pageId: f.pageId ?? undefined,
       demo: f.demo ?? undefined,
       hidden: f.hidden ?? undefined,
