@@ -97,6 +97,27 @@ describe('the agent API', () => {
     expect((await api(`/canvases/${canvasId}/frames`, { method: 'POST', body: '<p>x</p>' })).status).toBe(400)
   })
 
+  it('requires a reason for an HTML create on a mounted canvas', async () => {
+    const { id } = (await (await owner.post('/api/canvases', { name: 'Mounted API canvas' })).json()) as {
+      id: string
+    }
+    const url = `/canvases/${id}/frames?name=New`
+    const mount = await api(url, {
+      method: 'POST',
+      body: '<meta name="doop-mount" content="/api/mounts/apps/shop/main/?screen=Cart">',
+    })
+    expect(mount.status).toBe(201)
+
+    const refused = await api(url, { method: 'POST', body: '<p>Cart redesign</p>' })
+    expect(refused.status).toBe(422)
+    expect(await refused.json()).toMatchObject({
+      error: { code: 'refused', message: expect.stringContaining('@Preview') },
+    })
+    expect(
+      (await api(`${url}&non_screen_reason=Store+artwork`, { method: 'POST', body: '<p>Artwork</p>' })).status,
+    ).toBe(201)
+  })
+
   it('hides a frame from a key whose account cannot open the canvas', async () => {
     expect((await api(`/frames/${frameId}/html`, { as: strangerKey })).status).toBe(404)
     const write = await api(`/frames/${frameId}/html`, { method: 'PUT', body: '<p>theirs</p>', as: strangerKey })

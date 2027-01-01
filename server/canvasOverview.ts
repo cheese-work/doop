@@ -62,6 +62,7 @@ export function frameSummary(
     hidden?: boolean
     locked?: boolean
     rotation?: number
+    nonScreenReason?: string
     approval?: FrameApproval | null
   },
   images?: FrameImage[],
@@ -75,6 +76,7 @@ export function frameSummary(
     ...(f.demo ? { demo: true } : {}),
     ...(f.hidden ? { hidden: true } : {}),
     ...(f.locked ? { locked: true } : {}),
+    ...(f.nonScreenReason ? { nonScreenReason: f.nonScreenReason } : {}),
     x: f.x,
     y: f.y,
     width: f.width,

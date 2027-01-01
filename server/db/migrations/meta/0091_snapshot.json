@@ -1,6 +1,6 @@
 {
-  "id": "a0a9995e-0565-40b7-bab2-f3a20fb0d2d8",
-  "prevId": "86aa6d80-3c48-4d4f-ac94-6dc448db0512",
+  "id": "0ab3b5e2-a618-46fa-bfef-27cece9f25aa",
+  "prevId": "13db44e1-1262-469a-8169-305c6754c987",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2186,12 +2186,6 @@
               "isExpression": false,
               "asc": true,
               "nulls": "last"
-            },
-            {
-              "expression": "at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
             }
           ],
           "isUnique": false,
@@ -2751,6 +2745,12 @@
         },
         "lock_reason": {
           "name": "lock_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "non_screen_reason": {
+          "name": "non_screen_reason",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -5437,31 +5437,9 @@
               "isExpression": false,
               "asc": true,
               "nulls": "last"
-            },
-            {
-              "expression": "started_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
             }
           ],
           "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "tasks_open_idx": {
-          "name": "tasks_open_idx",
-          "columns": [
-            {
-              "expression": "canvas_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"tasks\".\"ended_at\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}

@@ -316,6 +316,7 @@ export const frames = pgTable(
     lockedBy: text('locked_by'),
     lockedAt: bigint('locked_at', { mode: 'number' }),
     lockReason: text('lock_reason'),
+    nonScreenReason: text('non_screen_reason'),
     /** where an archived frame came from, so Restore can put it back; null = not archived */
     archiveOrigin: jsonb('archive_origin').$type<{
       pageId: string | null

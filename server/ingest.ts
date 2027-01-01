@@ -389,6 +389,7 @@ export async function handleIngest(req: express.Request, res: express.Response) 
   pageLastWrite.set(marker, Date.now())
   const frame = await runImportWrite('design sync', canvas.id, {
     type: 'create-frame',
+    mountPolicy: false,
     input: { name: title.slice(0, 80), x, y, width, height, html: wrapped },
     actor,
     origin: { kind: 'new' },

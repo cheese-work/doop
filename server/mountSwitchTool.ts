@@ -65,7 +65,13 @@ export function registerMountSwitchTool(
         )
       }
       const actor = actorFrom(agent_name)
-      for (const { frameId, patch } of plan.changes) actions.updateFrame(frameId, patch, actor, { replace: true })
+      const missingFrames = new Set(plan.missing.map(({ frameId }) => frameId))
+      for (const { frameId, patch } of plan.changes) {
+        actions.updateFrame(frameId, patch, actor, {
+          replace: true,
+          mountSwitchPlaceholder: missingFrames.has(frameId),
+        })
+      }
       return text({
         ok: true,
         app,

@@ -1,6 +1,6 @@
 {
-  "id": "0285e871-3c66-45d7-9c2d-af5f29e2695d",
-  "prevId": "82bd6660-5eb7-4492-bdf8-7534efbea191",
+  "id": "de16ed3b-64ac-4849-9493-764a05730331",
+  "prevId": "00daef16-3887-474c-8746-54b312a90f5c",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -503,12 +503,6 @@
         },
         "describe_provider": {
           "name": "describe_provider",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "describe_skipped": {
-          "name": "describe_skipped",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -2781,6 +2775,12 @@
         },
         "lock_reason": {
           "name": "lock_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "non_screen_reason": {
+          "name": "non_screen_reason",
           "type": "text",
           "primaryKey": false,
           "notNull": false

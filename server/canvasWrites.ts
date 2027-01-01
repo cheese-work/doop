@@ -45,9 +45,12 @@ import {
   type Existing,
   type Surface,
 } from './inlineData.ts'
-import { inTransaction, transaction } from './journal.ts'
+import { afterCommit, inTransaction, transaction } from './journal.ts'
 import { updateFrameMeta, type FrameMetaPatch } from './pageTools.ts'
 import { store } from './store.ts'
+import { detectMountUrl } from '../shared/mountApps.ts'
+import { captureFeature } from './featureEvents.ts'
+import { isHostedScreen, MountHtmlRefusal } from './mountCopy.ts'
 import { optional, runOperation, WorkBudgetError } from './workBudget.ts'
 
 /**
@@ -97,6 +100,8 @@ export type CreateFrameCommand = {
   actor: Actor
   /** an agent's frame: refused, nothing written, if its HTML holds inline data */
   inline?: Surface
+  /** Attribution and a short reason for an agent write. Trusted server writers may explicitly opt out. */
+  mountPolicy?: false | { via: 'mcp' | 'resident' | 'api'; userId: string | undefined; reason?: string; tool?: string }
   /** where the content comes from (fork, D1.5, CHE-7083): a copy hands its source pages' authors to
    *  the new frame's page. Required, so every caller declares it (tests/createFrameOrigins.test.ts). */
   origin: FrameOrigin
@@ -640,7 +645,28 @@ const local = {
   'create-frame': (canvasId, command): Frame | InlineRefusal | undefined => {
     const inline = command.inline && inlineDataRefusal(command.input.html, '', command.inline)
     if (inline) return { ok: false, inline }
-    return actions.createFrame(canvasId, command.input, command.actor, command.origin, command.userId)
+    const { mountPolicy, input } = command
+    const mount =
+      command.actor.kind === 'agent' && mountPolicy !== false && !detectMountUrl(input.html)
+        ? store.getCanvas(canvasId)?.frames.find(isHostedScreen)
+        : undefined
+    const reason = mountPolicy ? mountPolicy.reason : undefined
+    if (mount && !reason) throw new MountHtmlRefusal(mount, true)
+    const frame = actions.createFrame(
+      canvasId,
+      { ...input, nonScreenReason: reason },
+      command.actor,
+      command.origin,
+      command.userId,
+    )
+    if (frame && mount && mountPolicy)
+      afterCommit(() =>
+        captureFeature(mountPolicy.userId, 'mount_html_policy', mountPolicy.via, {
+          outcome: 'allowed_with_reason',
+          tool: mountPolicy.tool ?? 'create_frame',
+        }),
+      )
+    return frame
   },
   'write-frame': (_canvasId, command): Frame | InlineRefusal | undefined => {
     /* a frame that is not there holds nothing: the check never depends on the lookup */
@@ -882,6 +908,7 @@ export type CreateImportedFrame = (
   canvasId: string,
   input: CreateFrameCommand['input'],
   actor: Actor,
+  mountPolicy?: CreateFrameCommand['mountPolicy'],
 ) => Promise<Frame | undefined>
 
 /** The rejections of imports' own writes, told apart from the imports' own failures */

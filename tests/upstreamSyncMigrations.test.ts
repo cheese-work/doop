@@ -16,14 +16,16 @@ import { describe, expect, it } from 'vitest'
 const FORK_BASELINE = { idx: 75, tag: '0075_comment_annotation', when: 1797253821002 }
 /* cheese/main when RC-480 integrated mount comparisons: a deployed database may already have applied this entry. */
 const MAIN_HEAD = { idx: 87, tag: '0087_mount_shots', when: 1798479282275 }
-const BASELINES = [FORK_BASELINE, MAIN_HEAD]
+/* cheese/main after adding the required Compose policy for mounted canvases. */
+const COMPOSE_POLICY_BASELINE = { idx: 88, tag: '0088_non_screen_reason', when: 1798712490348 }
+const BASELINES = [FORK_BASELINE, MAIN_HEAD, COMPOSE_POLICY_BASELINE]
 
 /* Upstream schema that each sync stage must bring to an already-migrated fork database. */
 const UPSTREAM_TABLES = [
   'skills',
   'component_revisions',
   'storybook_sources', // v0.16.0
-  'jwks', // v0.18.0 (RC-480): upstream 0067-0073, filed here as 0088-0094
+  'jwks', // v0.18.0 (RC-480): upstream 0067-0073, filed here as 0089-0095
   'oauth_client',
   'oauth_client_assertion',
   'oauth_client_consent',
@@ -51,6 +53,7 @@ const UPSTREAM_COLUMNS = [
   'workspaces.approvals',
   'workspaces.personal_canvases',
   'assets.describe_skipped',
+  'frames.non_screen_reason',
 ]
 const UPSTREAM_INDEXES = [
   'skills_scope_handle_idx',
@@ -62,7 +65,7 @@ const UPSTREAM_INDEXES = [
   'user_groups_workspace_idx',
 ]
 /* from here on the sync renumbers upstream DDL, so each statement must survive running twice */
-const RERUNNABLE_FROM = 88
+const RERUNNABLE_FROM = 89
 
 type Entry = { idx: number; tag: string; when: number }
 type Journal = { entries: Entry[] }
@@ -161,14 +164,14 @@ describe('upstream sync migrations (RC-266)', () => {
       const fresh = new PGlite()
       try {
         await migrate(drizzle(live), { migrationsFolder: baseline })
-        if (tag === MAIN_HEAD.tag) {
+        if (tag !== FORK_BASELINE.tag) {
           await live.exec(`
             INSERT INTO mount_shots (frame_id, canvas_id, mount_url, build_id, png, taken_at, changed_by)
             VALUES ('test-frame', 'test-canvas', '/test-mount/', 'test-build', 'cGljdHVyZQ==', 1, 'Test')
           `)
         }
         await migrate(drizzle(live), { migrationsFolder: MIGRATIONS }) // the boot on this branch
-        if (tag === MAIN_HEAD.tag) {
+        if (tag !== FORK_BASELINE.tag) {
           const { rows } = await live.query("SELECT build_id, png FROM mount_shots WHERE frame_id = 'test-frame'")
           expect(rows).toEqual([{ build_id: 'test-build', png: 'cGljdHVyZQ==' }])
         }

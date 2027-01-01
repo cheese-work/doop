@@ -1,6 +1,6 @@
 {
-  "id": "86aa6d80-3c48-4d4f-ac94-6dc448db0512",
-  "prevId": "b7010692-3987-448a-b4c7-e8c6049d150c",
+  "id": "13db44e1-1262-469a-8169-305c6754c987",
+  "prevId": "cfe50285-4c05-48f9-a418-d75cfc3db683",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -58,17 +58,11 @@
         }
       },
       "indexes": {
-        "activity_canvas_at_idx": {
-          "name": "activity_canvas_at_idx",
+        "activity_canvas_idx": {
+          "name": "activity_canvas_idx",
           "columns": [
             {
               "expression": "canvas_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -2745,6 +2739,12 @@
         },
         "lock_reason": {
           "name": "lock_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "non_screen_reason": {
+          "name": "non_screen_reason",
           "type": "text",
           "primaryKey": false,
           "notNull": false
