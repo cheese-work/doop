@@ -25,6 +25,7 @@ import {
   ARCHIVE_PAGE_ID,
   canvasPages,
   defaultWritePageId,
+  framePageId,
   MAX_CANVAS_NAME,
   MAX_PAGE_NAME,
   pageFrames,
@@ -2452,7 +2453,7 @@ export function buildMcpServer(
       title: 'Put a mounted screen on a canvas',
       _meta: previewMeta('Mounting the screen…', 'Screen mounted'),
       description:
-        'Create, or update, a frame that shows a hosted app screen live. mountUrl is a same-origin path under /api/mounts/ (take it from list_mounted_apps); anything else is refused. Inserts from another app or branch use its existing page or append a new one. Without frameId a new frame is created each call (default 390x844, auto-placed unless x/y are given), so do not retry a call that succeeded; with frameId that frame is retitled, repointed, moved and resized in place, and its HTML is replaced. screen picks the screen inside the app (adds ?screen=). Fails closed: a mount that is not published (the host answers 404 for its meta.json), a mount host that cannot be reached, or a screen the mount does not list is an error that names the published mounts and screens, and no frame is written.',
+        'Create, or update, a frame that shows a hosted app screen live. mountUrl is a same-origin path under /api/mounts/ (take it from list_mounted_apps); anything else is refused. Inserts from another app or branch use its existing page or append a new one. Without frameId a new frame is created each call (default 390x844, auto-placed unless x/y are given), so do not retry a call that succeeded; with frameId that frame is retitled, repointed, moved and resized in place, and its HTML is replaced; on a page with a recorded branch, another app or branch is refused. screen picks the screen inside the app (adds ?screen=). Fails closed: a mount that is not published (the host answers 404 for its meta.json), a mount host that cannot be reached, or a screen the mount does not list is an error that names the published mounts and screens, and no frame is written.',
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         canvasId: z.string(),
@@ -2544,6 +2545,14 @@ export function buildMcpServer(
       } else {
         const current = store.getFrame(frameId)
         if (!current || current.canvasId !== canvasId) return err(`no frame ${frameId} on canvas ${canvasId}`)
+        /* a recorded page keeps its branch, whether the frame stays on it or moves in (RC-1537) */
+        const names = mountNames(built.mountUrl)
+        const targetPageId = pageId ?? framePageId(canvas, current)
+        const recorded = canvasPages(canvas).find((entry) => entry.id === targetPageId)?.mount
+        if (names && recorded && !samePageMount(recorded, names))
+          return err(
+            `This page has the recorded branch ${recorded.app} / ${recorded.branch}, so nothing was changed. Call upsert_mount_frame without frameId to open or add the ${names.app} / ${names.branch} page.`,
+          )
         try {
           const moved = updateFrameMeta(canvas, frameId, { name: title, pageId, x, y, width, height }, actor)
           if (!moved.ok) return err(moved.error)

@@ -686,6 +686,37 @@ describe('switch_mount_branch (RC-619)', () => {
     }
   })
 
+  it('refuses to repoint a frame to another branch on a page with a recorded source, writing nothing', async () => {
+    const { client, close, id } = await setup()
+    try {
+      const args = { canvasId: 'c1', pageId: 'p1', title: 'Cart', mountUrl: NEXT, screen: 'Cart' }
+      const added = await call(client, 'upsert_mount_frame', args)
+      const recorded = added.parsed.frame as { id: string; pageId: string }
+      const snapshot = () => structuredClone({ frames: framesNow(), pages: store.getCanvas('c1')!.pages })
+      const before = snapshot()
+
+      const other = { canvasId: 'c1', title: 'Renamed', mountUrl: MOUNT, screen: 'Cart' }
+      const inPlace = await call(client, 'upsert_mount_frame', { ...other, frameId: recorded.id })
+      const movedIn = await call(client, 'upsert_mount_frame', { ...other, frameId: id, pageId: recorded.pageId })
+      for (const refused of [inPlace, movedIn]) {
+        expect(refused.isError).toBe(true)
+        expect(refused.raw).toContain('shop / next')
+      }
+      expect(snapshot()).toEqual(before)
+
+      const same = await call(client, 'upsert_mount_frame', {
+        ...args,
+        pageId: undefined,
+        frameId: recorded.id,
+        screen: 'Home',
+      })
+      expect(same.isError).toBe(false)
+      expect(same.parsed.frame).toMatchObject({ id: recorded.id, pageId: recorded.pageId })
+    } finally {
+      await close()
+    }
+  })
+
   it('switches the same frame in place and reports the new screens without adding them', async () => {
     const { client, close, id } = await setup()
     try {

@@ -147,7 +147,8 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   a missing browser picture instead asks only for an editor visit to the canvas (RC-640). Tests: `mountCopyWarningMcp.test.ts`.
   Pages is the branch navigation surface. A branch page keeps its app and branch, and a custom flow carries its source.
   Unopened legacy pages infer the source from mounted frame metadata. `upsert_mount_frame` routes cross-branch inserts
-  to a matching page or appends one. It refuses the old `allowSecondBranch` option. The legacy
+  to a matching page or appends one. With `frameId` it refuses another app or branch on a page with a recorded source.
+  It refuses the old `allowSecondBranch` option. The legacy
   `switch_mount_branch` tool keeps frame anchors and refuses pages with a recorded source.
   `shared/mountApps.ts` owns the marker (`<meta name="doop-extension-mount" content="/api/mounts/…">`, which is
   what `detectMountUrl` reads), the index parser and `isSafeMountPath`: a mount url must be a same-origin `/api/mounts/`
