@@ -107,7 +107,8 @@ describe.skipIf(!findBrowserPath())('comments on a mount layer', { timeout: 90_0
     await page.waitForSelector('[data-comment-popover]')
     const thread = await page.$eval('[data-comment-popover]', (element) => element.textContent)
     expect(thread).toContain('Plain pin')
-    expect(thread).toContain('Earlier preview · SA004 / main')
+    expect(thread).toContain('SA004 / main')
+    expect(thread).not.toContain('Earlier preview')
     expect(thread).not.toContain('branch unknown')
   })
 
