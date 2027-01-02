@@ -146,13 +146,17 @@ export function FigmaBar({
         }),
       )
       const fallbacks = result.fallbacks?.map(({ name }) => name).join(', ')
-      setStatus(
-        result.frames
-          ? null
-          : {
-              message: `Imported ${result.imported?.length ?? 0}. Skipped ${result.skipped ?? 0}.${fallbacks ? ` Used images for ${fallbacks}.` : ''}`,
-            },
-      )
+      const skipped = result.skipped ?? 0
+      if (!result.frames) {
+        setStatus({
+          message: `Imported ${result.imported?.length ?? 0}. Skipped ${skipped}.${fallbacks ? ` Used images for ${fallbacks}.` : ''}`,
+        })
+      } else if (result.frames.length === 0) {
+        const message = skipped ? 'All frames are already imported.' : 'No importable frames found.'
+        setStatus({ message: `${message} Skipped ${skipped}.` })
+      } else {
+        setStatus(null)
+      }
       setFrames((before) => result.frames ?? before.filter(({ id }) => !selected.includes(id)))
       setSelected([])
     } catch (error) {

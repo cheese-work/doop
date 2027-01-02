@@ -158,6 +158,7 @@ type Layer = {
   paddingLeft?: number
   characters?: string
   characterStyleOverrides?: number[]
+  lineTypes?: ('NONE' | 'ORDERED' | 'UNORDERED')[]
   style?: {
     fontFamily?: string
     fontSize?: number
@@ -169,6 +170,10 @@ type Layer = {
     textCase?: string
     lineHeightPx?: number
     letterSpacing?: number
+    paragraphSpacing?: number
+    paragraphIndent?: number
+    maxLines?: number | null
+    textTruncation?: string
   }
   blendMode?: string
   rotation?: number
@@ -206,8 +211,18 @@ function needsImage(layer: Layer) {
     if (Math.abs(skewX) > 1e-6 || Math.abs(skewY) > 1e-6 || scaleX < 0 || scaleY < 0) return true
   }
   if (layer.type === 'TEXT') {
-    const { textAlignVertical = 'TOP', textDecoration = 'NONE', textCase = 'ORIGINAL' } = layer.style ?? {}
+    const {
+      textAlignVertical = 'TOP',
+      textDecoration = 'NONE',
+      textCase = 'ORIGINAL',
+      paragraphSpacing,
+      paragraphIndent,
+      maxLines,
+      textTruncation,
+    } = layer.style ?? {}
     if (textAlignVertical !== 'TOP' || textDecoration !== 'NONE' || textCase !== 'ORIGINAL') return true
+    if (paragraphSpacing || paragraphIndent || (maxLines ?? 0) > 0 || textTruncation === 'ENDING') return true
+    if (layer.lineTypes?.some((type) => type !== 'NONE')) return true
     if (layer.characterStyleOverrides?.some((id) => id !== 0)) return true
   }
   if (layer.effects?.some((effect) => effect.visible !== false)) return true
