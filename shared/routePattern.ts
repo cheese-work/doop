@@ -84,6 +84,7 @@ const ROUTES = [
   '/api/canvases/:id/github/app/resume',
   '/api/canvases/:id/github/app/start',
   '/api/canvases/:id/github/binding',
+  '/api/canvases/:id/github/branch-history',
   '/api/canvases/:id/github/build-choices',
   '/api/canvases/:id/github/builds',
   '/api/canvases/:id/guidelines',
