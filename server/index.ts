@@ -136,7 +136,8 @@ import { communityRouter, parseListing, publishableFrames } from './community.ts
 import { automationsRouter, startScheduler } from './automations.ts'
 import { startMcpTokenPrune } from './mcpTokens.ts'
 import { integrationsRouter, relayDesktopCallback } from './integrations.ts'
-import { mountProxy } from './mountProxy.ts'
+import { mountFiles, mountProxy, mountSandbox } from './mountProxy.ts'
+import { isForeignCookieRequest } from './originGuard.ts'
 import { extensions } from './extensions.ts'
 import * as workspaces from './workspaces.ts'
 import { uploadCap } from './entitlements.ts'
@@ -1145,6 +1146,8 @@ app.put<{ token: string; name?: string }>(['/u/:token', '/u/:token/:name'], asyn
   }
 })
 
+/* The asset request has a scoped ticket of its own, even when a canvas-view cookie is present. */
+app.use('/api/mount-files', mountSandbox, mountFiles)
 mountCanvasView(app)
 
 /* better-auth handles /api/auth/* — mounted before express.json (it reads
@@ -1345,6 +1348,7 @@ app.get('/api/service/design-attestations/:id', async (req, res) => {
   if (!view) return res.status(404).json({ error: 'attestation not found' })
   res.json(view)
 })
+app.use('/api/mounts', mountSandbox)
 /* RC-503: the screen builder takes jobs and reports how they ended with its own key, which opens nothing else.
    Before the session gate; off or without a key, the routes do not exist. */
 app.use('/api/service/screen-builds', (req, res, next) => {
@@ -1363,6 +1367,9 @@ app.post('/api/service/screen-builds/:id', (req, res) => {
 app.use('/api', async (req, res, next) => {
   if (requestView(req)) return next()
   try {
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && isForeignCookieRequest(req.headers)) {
+      return res.status(403).json({ error: 'cross-origin request refused' })
+    }
     const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) })
     if (!session) return res.status(401).json({ error: 'unauthorized' })
     req.user = session.user
@@ -4910,6 +4917,8 @@ const server = http.createServer(app)
 const wss = new WebSocketServer({
   server,
   path: '/ws',
+  /* the upgrade carries the session cookie and no CORS check guards it (RC-549) */
+  verifyClient: ({ req }: { req: http.IncomingMessage }) => !isForeignCookieRequest(req.headers),
   perMessageDeflate: {
     /* Compress canvas HTML and send small cursor and presence messages directly. */
     threshold: 1024,
