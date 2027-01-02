@@ -1584,15 +1584,12 @@ async function postComment(
   const at = Math.max(Date.now(), (commentClock.get(canvasId) ?? 0) + 1, (list[0]?.at ?? 0) + 1)
   commentClock.set(canvasId, at)
   const frame = 'frame' in anchor ? anchor.frame : undefined
-  const fields = anchorFields(anchor)
-  if (!parentId && frame && fields.sourceRef) {
-    const mountSource = frameMountSource(frame)
-    if (mountSource) fields.sourceRef = { ...fields.sourceRef, mountSource }
-  }
+  const mountSource = !parentId && frame ? frameMountSource(frame) : undefined
   const comment: ElementComment = {
     id: nanoid(8),
     canvasId,
-    ...fields,
+    ...anchorFields(anchor),
+    ...(mountSource ? { mountSource } : {}),
     from,
     ...(fromUserId ? { fromUserId } : {}),
     text: clean,

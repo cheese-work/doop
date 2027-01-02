@@ -437,7 +437,7 @@ export function CommentThread({
   const canComment = useStore(canCommentOpenCanvas)
   const canEdit = useStore(canEditOpenCanvas)
   const root = thread[0]
-  const recorded = root?.sourceRef?.mountSource
+  const recorded = root?.mountSource ?? root?.sourceRef?.mountSource
   const mounted = useStore((s) => {
     const frame = s.canvas?.frames.find(({ id }) => id === root?.frameId)
     return !!frame && !!frameMountSource(frame)

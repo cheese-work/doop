@@ -747,6 +747,8 @@ export interface ElementComment {
   frameId?: string
   /** the anchored element's `data-doop-id`; absent on frame and canvas comments */
   elementId?: string
+  /** Mount source at the time the thread was opened. */
+  mountSource?: Pick<PageMount, 'app' | 'branch'>
   /** optional native source mapping for rendered preview comments */
   sourceRef?: SourceRef
   /** how it was drawn onto a mount frame (layer, rectangle or arrow); set on a thread's root only */
