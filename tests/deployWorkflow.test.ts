@@ -503,6 +503,14 @@ describe('compose overlay', () => {
     expect(overlay).not.toMatch(/^ {2}doop:/m)
     expect(overlay).toContain('pull_policy: never')
   })
+
+  it('points the FC001 overview flag at the mounted manifest', () => {
+    expect(overlay).toContain('DOOP_FC001_OVERVIEW_FILE: /run/doop/fc001-overview/fc001-overview.json')
+  })
+
+  it('mounts the FC001 overview directory read-only', () => {
+    expect(overlay).toMatch(/target: \/run\/doop\/fc001-overview\n\s+read_only: true/)
+  })
 })
 
 describe('runtime image', () => {

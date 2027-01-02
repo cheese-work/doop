@@ -8,3 +8,12 @@ services:
     environment:
       CANVAS_PERFORMANCE_READER_IDS: ${CANVAS_PERFORMANCE_READER_IDS:-}
       CANVAS_VIEW_ORIGIN: ${CANVAS_VIEW_ORIGIN:-https://congvc-c00.taila6fa8a.ts.net:34443}
+      DOOP_FC001_OVERVIEW_FILE: /run/doop/fc001-overview/fc001-overview.json
+    volumes:
+      # Relative to the C00 compose project. An empty directory keeps the normal canvas path.
+      - type: bind
+        source: ./fc001-overview
+        target: /run/doop/fc001-overview
+        read_only: true
+        bind:
+          create_host_path: true

@@ -72,7 +72,8 @@ it('inlines only an authorized, current FC001 overview in the first document', a
   }
   mkdirSync(join(server.dataDir, 'dist'))
   writeFileSync(join(server.dataDir, 'dist/index.html'), '<html><head></head><body><div id="root"></div></body></html>')
-  const baseline = await (await owner.get(path)).text()
+  const baselineResponse = await owner.get(path)
+  const baseline = await baselineResponse.text()
   expect(baseline).not.toContain('fc001-overview')
   const file = join(server.dataDir, 'overview.json')
   const image = await sharp({ create: { width: 252, height: 305, channels: 3, background: 'red' } })
@@ -94,6 +95,12 @@ it('inlines only an authorized, current FC001 overview in the first document', a
   )
   const dir = server.dataDir
   await server.settleWrites()
+  await server.stop({ keepData: true })
+  server = await startServer({ ...env, DOOP_FC001_OVERVIEW_FILE: join(dir, 'missing.json') }, dir)
+  expect((await fetch(server.base + '/healthz')).ok).toBe(true)
+  const fallback = await owner.get(path)
+  expect(await fallback.text()).toBe(baseline)
+  expect(fallback.headers.get('cache-control')).toBe(baselineResponse.headers.get('cache-control'))
   await server.stop({ keepData: true })
   server = await startServer({ ...env, DOOP_FC001_OVERVIEW_FILE: file }, dir)
 
