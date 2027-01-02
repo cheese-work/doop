@@ -1,3 +1,4 @@
+import { parsePageMount } from '../shared/mountPages.ts'
 import { clientAssets } from './clientAssets.ts'
 import { orderedSend } from './orderedSend.ts'
 import { mountCanvasView, requestView, validView, viewCookie } from './canvasView.ts'
@@ -2908,7 +2909,12 @@ app.put('/api/canvases/:id/pages', (req, res) => {
   if (canvas.frames.some((f) => !pages.some((p) => p.id === (f.pageId ?? firstId)))) {
     return res.status(400).json({ error: 'Move the frames to another page before deleting this page.' })
   }
-  const clean = pages.map((p) => ({ id: p.id, name: p.name.trim() }))
+  const clean = pages.map((p) => {
+    const mount: unknown = p.mount
+    return { id: p.id, name: p.name.trim(), mount: parsePageMount(mount) }
+  })
+  if (clean.some((p, i) => pages[i]?.mount !== undefined && !p.mount))
+    return res.status(400).json({ error: 'Invalid page source.' })
   const actor = userActor(req)
   res.json(actions.setCanvasPages(canvas.id, clean, actor))
 })

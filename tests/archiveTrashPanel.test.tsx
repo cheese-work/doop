@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => {
 vi.mock('../src/lib/api', () => ({
   ApiError: mocks.MockApiError,
   api: {
+    githubBuildChoices: async () => ({ choices: null }),
     canvasLibrary: () => new Promise(() => {}),
     archiveFrames: mocks.archiveFrames,
     unarchiveFrame: mocks.unarchiveFrame,
