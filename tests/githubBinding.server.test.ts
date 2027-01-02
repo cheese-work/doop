@@ -40,7 +40,23 @@ function startFakeGithub(): Promise<HttpServer> {
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body))
     if (url.pathname === '/repos/tevo-studio/sa004-vpn/branches')
       return answer([{ name: 'main', commit: { sha: SHA_1 } }])
+    if (url.pathname === '/repos/tevo-studio/sa004-vpn/branches/recreated')
+      return answer({ name: 'recreated', commit: { sha: SHA_1 } })
     if (url.pathname === '/repos/tevo-studio/sa004-vpn/pulls') {
+      if (url.searchParams.get('state') === 'closed') {
+        const branch = url.searchParams.get('head')?.split(':')[1]
+        if (!branch || branch === 'unseen') return answer([])
+        return answer([
+          {
+            merged_at: branch === 'deleted' ? null : '2026-12-20T00:00:00Z',
+            head: {
+              ref: branch,
+              sha: SHA_2,
+              repo: { full_name: branch === 'fork' ? 'someone/fork' : 'tevo-studio/sa004-vpn' },
+            },
+          },
+        ])
+      }
       if (pullsStatus !== 200) return res.writeHead(pullsStatus).end()
       const pull = (number: number, repo: string) => ({
         number,
@@ -107,6 +123,28 @@ describe('canvas ↔ GitHub repo/branch binding', () => {
     /* builds are off by default: nothing to ask for and no door for a builder */
     expect((await owner.post(`/api/canvases/${id}/github/builds`, { branch: 'main' })).status).toBe(404)
     expect((await owner.post('/api/service/screen-builds/next', {})).status).toBe(404)
+  })
+
+  it('reports exact historical branches and leaves unknown or recreated refs alone', async () => {
+    const canvas = await (await owner.post('/api/canvases', { name: 'Historical branches' })).json()
+    await owner.post(`/api/canvases/${canvas.id}/github`, { repo: 'tevo-studio/sa004-vpn', token: TOKEN })
+    const basePages = (await (await owner.get(`/api/canvases/${canvas.id}`)).json()).pages
+    const pages = ['merged', 'deleted', 'recreated', 'fork', 'unseen'].map((branch) => ({
+      id: branch,
+      name: branch,
+      mount: { kind: 'branch', app: 'sa004', branch },
+    }))
+    expect(
+      (
+        await owner.put(`/api/canvases/${canvas.id}/pages`, {
+          expectedPages: basePages,
+          pages: [...basePages, ...pages],
+        })
+      ).status,
+    ).toBe(200)
+    const path = `/api/canvases/${canvas.id}/github/branch-history`
+    expect(await (await owner.get(path)).json()).toEqual({ pages: { merged: 'merged', deleted: 'deleted' } })
+    expect((await stranger.get(path)).status).toBeGreaterThanOrEqual(403)
   })
 
   it('reports no binding for a canvas with no repo connected', async () => {

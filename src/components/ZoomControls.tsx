@@ -16,6 +16,7 @@ import {
 import { Toolbar, ToolbarButton } from './ui/toolbar'
 import { Input } from './ui/input'
 import { MinusIcon, PlusIcon } from './ui/icons'
+import { MountPageViewMenu } from './MountPageViewMenu'
 import { useT } from '../lib/i18n'
 
 /* The zoom pill at the bottom right of the open canvas: step out, the current
@@ -69,14 +70,7 @@ export function ZoomControls({
   const hint = (keys: string) => !isMobile && <MenuHint>{keys}</MenuHint>
 
   const toolbar = (
-    <Toolbar
-      className={cn(
-        'h-9 gap-0.5 px-0.5 py-0 md:px-1 md:py-0',
-        !isMobile &&
-          'absolute bottom-3.5 right-[var(--chrome-right,12px)] z-[35] transition-[right] duration-150 ease-[ease]',
-        !isMobile && hidden && 'hidden',
-      )}
-    >
+    <Toolbar className={cn('h-9 gap-0.5 px-0.5 py-0 md:px-1 md:py-0')}>
       <ToolbarButton aria-label={t('canvas.zoomOut')} onClick={onZoomOut}>
         <MinusIcon />
       </ToolbarButton>
@@ -162,7 +156,18 @@ export function ZoomControls({
     </Toolbar>
   )
 
-  if (!isMobile) return toolbar
+  if (!isMobile)
+    return (
+      <div
+        className={cn(
+          'absolute bottom-3.5 right-[var(--chrome-right,12px)] z-[35] flex items-center gap-2 transition-[right] duration-150 ease-[ease]',
+          hidden && 'hidden',
+        )}
+      >
+        <MountPageViewMenu />
+        {toolbar}
+      </div>
+    )
 
   return (
     <div
@@ -173,6 +178,7 @@ export function ZoomControls({
         hidden && 'hidden',
       )}
     >
+      <MountPageViewMenu />
       {mobileLeading}
       <div className="pointer-events-auto">{toolbar}</div>
     </div>

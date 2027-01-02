@@ -48,6 +48,7 @@ import { MenuHint } from './ui/menu'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ui/context-menu'
 import { Toolbar, ToolbarButton, ToolbarDivider, ToolbarHighlight } from './ui/toolbar'
 import { ZoomControls } from './ZoomControls'
+import { MountPageViewContext, useMountPageView } from '../lib/mountPageView'
 import { installGesturePerf } from '../lib/gesturePerf'
 import { Tooltip } from './ui/tooltip'
 import { Pressable } from './ui/pressable'
@@ -321,6 +322,7 @@ export function Stage({
   }, [setViewport])
   const canvas = usePageCanvas()
   const activePageId = useStore((s) => s.activePageId)
+  const mountPageView = useMountPageView(canvas?.frames ?? NO_FRAMES, activePageId)
   const offPageMounts = useOffPageMounts()
   /* the page's frames are on their way from the room: it is fitted once they are here */
   const pageLoading = usePageLoading()
@@ -1422,7 +1424,7 @@ export function Stage({
   }
 
   return (
-    <>
+    <MountPageViewContext.Provider value={mountPageView}>
       <ContextMenu>
         <ContextMenuTrigger asChild>
           <div
@@ -1647,7 +1649,7 @@ export function Stage({
           </ContextMenuContent>
         )}
       </ContextMenu>
-    </>
+    </MountPageViewContext.Provider>
   )
 }
 
@@ -1787,7 +1789,7 @@ export function FrameStack({
           /* another page's frame: only a mount that is kept holds anything, and it is the one FrameView it had */
           return seen.has(f.id) && kept.has(f.id) ? (
             <Fragment key={f.id}>
-              <FrameView frame={f} layoutZoom={layoutZoom} mounted={false} hidden />
+              <FrameView frame={f} layoutZoom={layoutZoom} mounted={false} hidden offPage />
               {false}
             </Fragment>
           ) : null

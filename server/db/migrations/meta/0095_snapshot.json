@@ -1,6 +1,6 @@
 {
-  "id": "7a6c2279-9667-421e-a1ae-74f8baa0efff",
-  "prevId": "de16ed3b-64ac-4849-9493-764a05730331",
+  "id": "8ef6e84f-0b6c-4e6c-a50b-b2143a434523",
+  "prevId": "504aa821-de29-4032-ba57-325334567c43",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -503,12 +503,6 @@
         },
         "describe_provider": {
           "name": "describe_provider",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "describe_skipped": {
-          "name": "describe_skipped",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -1268,6 +1262,12 @@
         },
         "source_ref": {
           "name": "source_ref",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "mount_source": {
+          "name": "mount_source",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false

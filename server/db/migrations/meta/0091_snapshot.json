@@ -1,6 +1,6 @@
 {
-  "id": "0ab3b5e2-a618-46fa-bfef-27cece9f25aa",
-  "prevId": "13db44e1-1262-469a-8169-305c6754c987",
+  "id": "c1f07bea-ba85-4aac-88fe-4db0b8bab444",
+  "prevId": "defc5af7-dbcf-486a-9126-7374cd26d2d1",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -58,17 +58,11 @@
         }
       },
       "indexes": {
-        "activity_canvas_at_idx": {
-          "name": "activity_canvas_at_idx",
+        "activity_canvas_idx": {
+          "name": "activity_canvas_idx",
           "columns": [
             {
               "expression": "canvas_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -1238,6 +1232,12 @@
         },
         "source_ref": {
           "name": "source_ref",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "mount_source": {
+          "name": "mount_source",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false

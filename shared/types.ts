@@ -214,6 +214,8 @@ export interface CommunityItem {
   frames: { id: string; name: string; width: number; height: number }[]
 }
 
+export type BranchHistory = 'merged' | 'deleted'
+
 export interface PageMount {
   kind: 'branch' | 'flow'
   app: string
@@ -716,6 +718,8 @@ export interface SourceRef {
   imageHeightPx: number
   /** the layer selector the comment was pinned with (`mount:<nodeId>` on a live mount); absent for a rendered preview */
   selector?: string
+  /** Mount at the time this comment was placed, when a source reference was captured. */
+  mountSource?: Pick<PageMount, 'app' | 'branch'>
 }
 
 /** A mounted layer a designer annotated or pointed at (a `MountNode`). */
@@ -766,6 +770,8 @@ export interface ElementComment {
   frameId?: string
   /** the anchored element's `data-doop-id`; absent on frame and canvas comments */
   elementId?: string
+  /** Mount source at the time the thread was opened. */
+  mountSource?: Pick<PageMount, 'app' | 'branch'>
   /** optional native source mapping for rendered preview comments */
   sourceRef?: SourceRef
   /** how it was drawn onto a mount frame (layer, rectangle or arrow); set on a thread's root only */

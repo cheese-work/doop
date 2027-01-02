@@ -294,7 +294,7 @@ export function parseStaticMountTarget(mountUrl: string): { dir: string; key: st
     if (!u.pathname.startsWith('/api/mounts/')) return null
     /* Standalone component pop-outs (?component=...) render a single isolated composable, never the full
        screen snapshot, so they must bypass static screen backdrops completely. */
-    if (u.searchParams.get('component')) return null
+    if (u.searchParams.get('component') || u.searchParams.has('view')) return null
     const isHtml = u.pathname.endsWith('.html')
     const dir = isHtml
       ? u.pathname.slice(0, u.pathname.lastIndexOf('/') + 1)

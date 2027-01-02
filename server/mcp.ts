@@ -2535,7 +2535,7 @@ export function buildMcpServer(
       title: 'Put a mounted screen on a canvas',
       _meta: previewMeta('Mounting the screen…', 'Screen mounted'),
       description:
-        'Create, or update, a frame that shows a hosted app screen live. mountUrl is a same-origin path under /api/mounts/ (take it from list_mounted_apps); anything else is refused. Inserts from another app or branch use its existing page or append a new one. Without frameId a new frame is created each call (default 390x844, auto-placed unless x/y are given), so do not retry a call that succeeded; with frameId that frame is retitled, repointed, moved and resized in place, and its HTML is replaced. screen picks the screen inside the app (adds ?screen=). Fails closed: a mount that is not published (the host answers 404 for its meta.json), a mount host that cannot be reached, or a screen the mount does not list is an error that names the published mounts and screens, and no frame is written.',
+        'Create, or update, a frame that shows a hosted app screen live. mountUrl is a same-origin path under /api/mounts/ (take it from list_mounted_apps); anything else is refused. Inserts from another app or branch use its existing page or append a new one. Without frameId a new frame is created each call (default 390x844, auto-placed unless x/y are given), so do not retry a call that succeeded; use frameId to update the same branch on a single-source page. To use another app or branch, insert without frameId. screen picks the screen inside the app (adds ?screen=). Fails closed: a mount that is not published (the host answers 404 for its meta.json), a mount host that cannot be reached, or a screen the mount does not list is an error that names the published mounts and screens, and no frame is written.',
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         canvasId: z.string(),
@@ -2630,7 +2630,9 @@ export function buildMcpServer(
         const destinationId = pageId ?? framePageId(canvas, current)
         let writable = canvas
         let destination = canvasPages(writable).find((page) => page.id === destinationId)
-        if (names && destination && !destination.mount) {
+        const canInferSource = (page: typeof destination) =>
+          page && page.id !== ARCHIVE_PAGE_ID && !page.ledger && !page.finished
+        if (names && canInferSource(destination) && !destination?.mount) {
           await store.loadPages(canvasId, [destinationId])
           const refreshed = await canvasFor(canvasId, 'edit')
           if (!refreshed) return noCanvas(canvasId)
@@ -2642,7 +2644,9 @@ export function buildMcpServer(
           writable = refreshed
           destination = canvasPages(writable).find((page) => page.id === destinationId)
         }
-        const source = names && destination ? pageMount(writable, destination) : undefined
+        const source =
+          destination?.mount ??
+          (destination && canInferSource(destination) ? pageMount(writable, destination) : undefined)
         if (source && names && !samePageMount(source, names)) {
           return err(`This page uses ${source.app} / ${source.branch}. Use its source or choose another page.`)
         }

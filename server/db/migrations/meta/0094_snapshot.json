@@ -1,6 +1,6 @@
 {
-  "id": "de16ed3b-64ac-4849-9493-764a05730331",
-  "prevId": "00daef16-3887-474c-8746-54b312a90f5c",
+  "id": "504aa821-de29-4032-ba57-325334567c43",
+  "prevId": "2f949d8e-1fc1-412c-8832-b0da61090953",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1120,18 +1120,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "thumbnail_frame_id": {
-          "name": "thumbnail_frame_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "preview_frame_id": {
-          "name": "preview_frame_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {},
@@ -1262,6 +1250,12 @@
         },
         "source_ref": {
           "name": "source_ref",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "mount_source": {
+          "name": "mount_source",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false

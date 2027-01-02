@@ -1,3 +1,4 @@
+import { historicalBranchLabel, useBranchHistory } from './BranchHistory'
 import {
   memo,
   useCallback,
@@ -9,6 +10,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react'
+import { MountPageViewContext, mountUrlWithPageView, mountViewFit, viewSource } from '../lib/mountPageView'
 import { cancelHoverRest, dropHoverWake, restOnMount } from '../lib/mountWake'
 import { createPortal, flushSync } from 'react-dom'
 import type { CommentAnnotation, ElementComment, Frame, SourceRef } from '../../shared/types'
@@ -46,7 +48,7 @@ import {
 } from '../lib/frameBridge'
 import type { FrameRequests, RuntimePortMessage } from '../frame-runtime/protocol'
 import { api } from '../lib/api'
-import { mountCommentHit } from '../lib/mountComment'
+import { mountCommentHit, scaleMountBounds, scaleMountNodes } from '../lib/mountComment'
 import { commentPayload } from '../lib/commentPayload'
 import { resolveFrameLink } from '../lib/elementLink'
 import { sendWs } from '../lib/ws'
@@ -149,6 +151,11 @@ import { DOOP_ATTR } from '../../shared/doopAttrs'
 import { composeFrame, frameSource, useComposedFrame } from '@/lib/frameCompose'
 import { canvasFonts } from '../lib/customFonts'
 import { t as translate, useT } from '../lib/i18n'
+
+function isLinkedPreview(frameId: string): boolean {
+  const link = new URLSearchParams(location.search)
+  return link.get('frame') === frameId && !link.has('comment')
+}
 
 /** ?comment=<rootId> — the link in a comment email. The thread opens once
  *  Stage has selected the linked frame (deselection closes popovers, and on
@@ -466,6 +473,7 @@ export const FrameView = memo(function FrameView({
   layoutZoom,
   mounted = true,
   hidden = false,
+  offPage = false,
   findMatch,
   onFollowLink,
 }: {
@@ -477,6 +485,7 @@ export const FrameView = memo(function FrameView({
   mounted?: boolean
   /** A hidden mount frame kept alive (see mountKeepAlive): invisible, untouchable and paused, but still the same iframe. */
   hidden?: boolean
+  offPage?: boolean
   findMatch?: boolean
   onFollowLink?: (source: Frame, href: string) => void
 }) {
@@ -585,7 +594,18 @@ export const FrameView = memo(function FrameView({
      release it. Frames nobody edited (the bulk of a canvas) are still culled. */
   const [everEdited, setEverEdited] = useState(false)
   /* a frame that declares a neutral extension mount is that live page, not a doop document */
-  const mountUrl = useMountDetection(frame.id, frame.html)
+  const baseMountUrl = detectMountUrl(frame.html)
+  const pageView = useContext(MountPageViewContext)
+  const appliesView = !offPage && !!baseMountUrl && !!pageView?.source && viewSource(baseMountUrl) === pageView.source
+  const variant = appliesView ? pageView.selected : undefined
+  const mountFit = mountViewFit(frame.width, variant?.width)
+  const unavailableView = appliesView && !!pageView.requested && !variant
+  const mountUrl = unavailableView
+    ? null
+    : variant && baseMountUrl
+      ? mountUrlWithPageView(baseMountUrl, variant.id)
+      : baseMountUrl
+  useMountDetection(frame.id, mountUrl)
   const previewSize = useStore((s) => {
     const width = frame.width * s.viewport.zoom
     return !mountUrl || width >= 160 ? 'full' : width >= 48 ? 'compact' : 'tiny'
@@ -623,7 +643,7 @@ export const FrameView = memo(function FrameView({
     }
     return find(st.nodes) ?? (st.selectedNode?.id === st.selectedId ? st.selectedNode.bounds : null)
   })
-  const keepIframe = !externalFrame && !mountUrl && (mounted || everEdited)
+  const keepIframe = !unavailableView && !externalFrame && !mountUrl && (mounted || everEdited)
   /* A hidden frame keeps only an iframe that was live when it was hidden, even if culling changes. */
   /* of a multi-selection only the focused frame passes culling's cap: a select-all must not boot every page (RC-290) */
   const focused = useStore((s) => s.selectedId === frame.id)
@@ -631,11 +651,24 @@ export const FrameView = memo(function FrameView({
   if (!hidden && lastVisibleMount !== (mounted || focused)) setLastVisibleMount(mounted || focused)
   const keepMount = mounted || focused || (hidden && lastVisibleMount)
   /* eight Wasm mounts must not all boot at once: a frame renders its iframe when it has a boot slot */
-  const mountSlot = useMountBootSlot(frame, !!mountUrl && keepMount, selected, hidden)
+  const linkedPreview = !!mountUrl && selected && isLinkedPreview(frame.id)
+  const hasRecordedBranch = useStore(({ canvas }) => {
+    if (!linkedPreview || !canvas) return false
+    const pageId = framePageId(canvas, frame)
+    return !!canvas.pages?.find((page) => page.id === pageId)?.mount
+  })
+  const unknownLinkedPreview = linkedPreview && !hasRecordedBranch
+  const history = useBranchHistory()
+  const historical = useStore((s) => (s.canvas ? history[framePageId(s.canvas, frame)] : undefined))
+  const mountSlot = useMountBootSlot(frame, !!mountUrl && keepMount && !historical, selected, hidden)
   /* RC-290: the frame's picture (its last snapshot, else the server's) stands in while it holds no iframe and covers a
      booting page until it says ready; old pictures stay visible while the current build is captured */
-  const snapshotUrl = useSyncExternalStore(subscribeMountSnapshots, () => getMountSnapshotUrl(frame.id))
-  const fullSnapshotUrl = useSyncExternalStore(subscribeMountSnapshots, () => getMountSnapshotFullUrl(frame.id))
+  const snapshotUrl = useSyncExternalStore(subscribeMountSnapshots, () =>
+    !variant || useStore.getState().mountFrames[frame.id]?.url === mountUrl ? getMountSnapshotUrl(frame.id) : null,
+  )
+  const fullSnapshotUrl = useSyncExternalStore(subscribeMountSnapshots, () =>
+    variant ? null : getMountSnapshotFullUrl(frame.id),
+  )
   const needsFullSnapshot = useStore(
     (s) => !!fullSnapshotUrl && !hidden && frame.width * s.viewport.zoom * window.devicePixelRatio > 390,
   )
@@ -1794,6 +1827,7 @@ export const FrameView = memo(function FrameView({
   } | null {
     const nodes = useStore.getState().mountFrames[frame.id]?.nodes
     if (!nodes?.length) return null
+    const mountPoint = { x: at.x / mountFit, y: at.y / mountFit }
     let best: { node: (typeof nodes)[number]; area: number; depth: number } | null = null
     const walk = (list: typeof nodes, depth: number) => {
       for (const n of list) {
@@ -1802,10 +1836,10 @@ export const FrameView = memo(function FrameView({
           b &&
           b.width > 0 &&
           b.height > 0 &&
-          at.x >= b.x &&
-          at.x <= b.x + b.width &&
-          at.y >= b.y &&
-          at.y <= b.y + b.height
+          mountPoint.x >= b.x &&
+          mountPoint.x <= b.x + b.width &&
+          mountPoint.y >= b.y &&
+          mountPoint.y <= b.y + b.height
         ) {
           const area = b.width * b.height
           if (!best || depth > best.depth || (depth === best.depth && area < best.area)) {
@@ -1818,7 +1852,6 @@ export const FrameView = memo(function FrameView({
     walk(nodes, 0)
     if (!best) return null
     const { node } = best as { node: (typeof nodes)[number]; area: number; depth: number }
-    const b = node.bounds
     return {
       nodeId: node.id,
       node,
@@ -1827,7 +1860,7 @@ export const FrameView = memo(function FrameView({
         tag: node.name || node.kind || 'Layer',
         text: '',
         snippet: node.sourceRef || node.name,
-        rect: { x: b.x, y: b.y, width: b.width, height: b.height },
+        rect: scaleMountBounds(node.bounds, mountFit),
         point: at,
         sizable: false,
       },
@@ -1876,7 +1909,12 @@ export const FrameView = memo(function FrameView({
               const st = useStore.getState()
               if (!latest || (st.tool === 'hand' && !st.panMode)) return
               hoverLast.current = Date.now()
-              sendToMount(frame.id, { type: 'host:hitTest', x: latest.x, y: latest.y, mode: 'hover' })
+              sendToMount(frame.id, {
+                type: 'host:hitTest',
+                x: latest.x / mountFit,
+                y: latest.y / mountFit,
+                mode: 'hover',
+              })
             },
             30 - (now - hoverLast.current),
           )
@@ -1885,7 +1923,7 @@ export const FrameView = memo(function FrameView({
       if (mountHoverTimer.current) clearTimeout(mountHoverTimer.current)
       mountHoverTimer.current = null
       hoverLast.current = now
-      sendToMount(frame.id, { type: 'host:hitTest', x: at.x, y: at.y, mode: 'hover' })
+      sendToMount(frame.id, { type: 'host:hitTest', x: at.x / mountFit, y: at.y / mountFit, mode: 'hover' })
       return
     }
     if (externalFrame) {
@@ -2070,7 +2108,8 @@ export const FrameView = memo(function FrameView({
      it. The frame's HTML is never touched. */
   function beginMountAnnotation(gesture: AnnotationGesture) {
     if (!mountUrl || !canComment) return
-    const draft = resolveAnnotation(gesture, useStore.getState().mountFrames[frame.id]?.nodes ?? [], frame)
+    const nodes = scaleMountNodes(useStore.getState().mountFrames[frame.id]?.nodes ?? [], mountFit)
+    const draft = resolveAnnotation(gesture, nodes, frame)
     const a = draft.annotation
     const sourceRef = draft.sourceRef
     closeElementPopovers()
@@ -2117,9 +2156,14 @@ export const FrameView = memo(function FrameView({
         }
         if (s.tool !== 'comment' || prev.tool === 'comment' || !s.selectedIds.includes(frame.id)) return
         const node = s.mountFrames[frame.id]?.selectedNode
-        if (node) beginGuarded.current({ kind: 'layer', at: { x: node.bounds.x, y: node.bounds.y }, nodeId: node.id })
+        if (node)
+          beginGuarded.current({
+            kind: 'layer',
+            at: { x: node.bounds.x * mountFit, y: node.bounds.y * mountFit },
+            nodeId: node.id,
+          })
       }),
-    [frame.id],
+    [frame.id, mountFit],
   )
 
   function commentOnFrame() {
@@ -2152,7 +2196,10 @@ export const FrameView = memo(function FrameView({
         /* pin to the deepest layer of the mount's tree under the click, with its Kotlin source location;
            a click on no layer comments on the frame at the point */
         const nodes = useStore.getState().mountFrames[frame.id]?.nodes ?? []
-        setProbe(mountCommentHit(nodes, { x, y }, frame.width, frame.height) ?? frameCommentHit(x, y))
+        setProbe(
+          mountCommentHit(scaleMountNodes(nodes, mountFit), { x, y }, frame.width, frame.height) ??
+            frameCommentHit(x, y),
+        )
         setComposePrefill('')
         setComposing(true)
         return
@@ -2165,7 +2212,7 @@ export const FrameView = memo(function FrameView({
           selectedNode: resolved.node,
         })
       }
-      if (at) sendToMount(frame.id, { type: 'host:hitTest', x: at.x, y: at.y, mode: 'select' })
+      if (at) sendToMount(frame.id, { type: 'host:hitTest', x: at.x / mountFit, y: at.y / mountFit, mode: 'select' })
       if (resolved) {
         setProbe(resolved.hit)
       } else {
@@ -2317,14 +2364,10 @@ export const FrameView = memo(function FrameView({
       }
     }
   }, [selected, mountUrl, frame.id])
-  const [wasSelected, setWasSelected] = useState(selected)
-  if (wasSelected !== selected) {
-    setWasSelected(selected)
-    if (selected && linkedThread) {
-      /* the emailed thread, now that selection will not close it again */
-      setOpenThread(linkedThread)
-      setLinkedThread(null)
-    }
+  if (selected && linkedThread && comments.some((comment) => comment.id === linkedThread)) {
+    /* Culling can remount a linked frame after Stage has already selected it. */
+    setOpenThread(linkedThread)
+    setLinkedThread(null)
   }
 
   /* the Comments panel asked for one of this frame's pins to open: the
@@ -2583,8 +2626,11 @@ export const FrameView = memo(function FrameView({
     return () => window.removeEventListener('keydown', onKey)
   }, [probe, openThread, parkedDraft]) // oxlint-disable-line react/exhaustive-deps
 
+  const previouslySelected = useRef(selected)
   useEffect(() => {
-    if (!selected) {
+    const deselected = previouslySelected.current && !selected
+    previouslySelected.current = selected
+    if (deselected) {
       /* an unsent annotation note is set aside, not dropped, when another frame is picked: it
          comes back with this frame's selection */
       if (composing && probe?.annotation && composeText.current.trim() !== '') {
@@ -2598,7 +2644,7 @@ export const FrameView = memo(function FrameView({
       }
       const s = useStore.getState()
       if (s.ctxMenu?.frameId === frame.id) s.closeCtxMenu()
-    } else if (parkedDraft && parkedDraft.text.trim() !== '') resumeDraft()
+    } else if (selected && parkedDraft && parkedDraft.text.trim() !== '') resumeDraft()
   }, [selected]) // oxlint-disable-line react-hooks/exhaustive-deps
 
   /* ---- inline text editing ---- */
@@ -3317,8 +3363,23 @@ export const FrameView = memo(function FrameView({
             }}
           >
             {/* Compose PNG preview surface + normalized bounds hit-test overlay (keeps HTML iframe untouched) */}
-            {mountUrl ? (
-              <div data-testid="mount-surface" data-mount-surface={frame.id} className="relative size-full">
+            {unavailableView ? (
+              <div
+                data-mount-view-missing={pageView.loading ? undefined : pageView.requested}
+                className="grid size-full place-items-center bg-sub p-4 text-center text-caption text-ink-soft"
+              >
+                {pageView.loading
+                  ? 'Checking preview variants…'
+                  : pageView.failed
+                    ? 'Could not check the requested preview variant'
+                    : `Preview variant ${pageView.requested} is missing`}
+              </div>
+            ) : mountUrl ? (
+              <div
+                data-testid="mount-surface"
+                data-mount-surface={frame.id}
+                className={cn('relative size-full', variant && 'overflow-hidden')}
+              >
                 {keepMount && mountSlot && (
                   <NeutralMountFrame
                     key={mountUrl}
@@ -3329,10 +3390,11 @@ export const FrameView = memo(function FrameView({
                     y={frame.y}
                     width={frame.width}
                     height={frame.height}
+                    viewWidth={variant?.width}
                     layoutZoom={layoutZoom}
                     selected={selected}
                     hidden={hidden}
-                    cropEnabled={!frame.rotation}
+                    cropEnabled={!variant && !frame.rotation}
                     compactStatus={compactPreview}
                   />
                 )}
@@ -3365,6 +3427,7 @@ export const FrameView = memo(function FrameView({
                 )}
                 {!(keepMount && mountSlot) &&
                   !snapshotUrl &&
+                  !historical &&
                   (missing && !compactPreview ? (
                     /* RC-290: no build, or a page that never said ready: say so, never a grey box that looks like loading */
                     <div
@@ -3398,8 +3461,22 @@ export const FrameView = memo(function FrameView({
                       )}
                     </>
                   ))}
+                {(historical || unknownLinkedPreview) && (
+                  <div
+                    className="pointer-events-none absolute inset-x-0 bottom-0 z-[6] bg-surface p-2 text-label text-ink"
+                    role="status"
+                  >
+                    {unknownLinkedPreview && <div>Earlier preview · branch unknown</div>}
+                    {historical && (
+                      <div>
+                        {historicalBranchLabel[historical]} ·{' '}
+                        {snapshotUrl ? 'Last stored preview' : 'No stored preview available'}
+                      </div>
+                    )}
+                  </div>
+                )}
                 <PixelGrid layoutZoom={layoutZoom} />
-                {previewSize !== 'tiny' && stalePicture && (
+                {previewSize !== 'tiny' && stalePicture && !historical && (
                   <Badge
                     data-mount-preview-word
                     className="pointer-events-none absolute bottom-0 left-0 z-[6] origin-bottom-left bg-surface text-label text-warning-ink [transform:scale(calc(1/var(--zoom,1)))]"
@@ -3409,6 +3486,7 @@ export const FrameView = memo(function FrameView({
                 )}
                 {previewSize !== 'tiny' &&
                   !snapshotUrl &&
+                  !historical &&
                   !livePicture &&
                   (compactPreview || (!missing && !(keepMount && mountSlot))) && (
                     <div className="pointer-events-none absolute inset-0 z-[2] grid place-items-center overflow-hidden text-label text-ink">
@@ -3592,7 +3670,11 @@ export const FrameView = memo(function FrameView({
               covers the surface, where the document starts, so a rect in
               design px lands on the element it measures */}
             <div data-element-furniture="" className="pointer-events-none absolute inset-0">
-              {mountUrl && !comparing && <MountOverlay frameId={frame.id} />}
+              {mountUrl && !comparing && (
+                <div className="absolute inset-0" style={{ zoom: mountFit === 1 ? undefined : mountFit }}>
+                  <MountOverlay frameId={frame.id} />
+                </div>
+              )}
               {frameCommentHover && (
                 <div
                   data-frame-comment-hover=""
@@ -3851,7 +3933,9 @@ export const FrameView = memo(function FrameView({
                     !elementMove.moving &&
                     (() => {
                       /* a mount frame's live selection moves with the mount; the box the probe saw may be stale */
-                      const activeRect = liveMountSelectedBounds ?? anchor.rect
+                      const activeRect = liveMountSelectedBounds
+                        ? scaleMountBounds(liveMountSelectedBounds, mountFit)
+                        : anchor.rect
                       return (
                         <div
                           data-testid="element-action-popup"

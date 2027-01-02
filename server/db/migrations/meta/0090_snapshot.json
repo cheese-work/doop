@@ -1,6 +1,6 @@
 {
-  "id": "13db44e1-1262-469a-8169-305c6754c987",
-  "prevId": "cfe50285-4c05-48f9-a418-d75cfc3db683",
+  "id": "defc5af7-dbcf-486a-9126-7374cd26d2d1",
+  "prevId": "42990a09-65af-44cb-b27d-4d3545ef0d0f",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1232,6 +1232,12 @@
         },
         "source_ref": {
           "name": "source_ref",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "mount_source": {
+          "name": "mount_source",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
@@ -7503,57 +7509,6 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.cli_agent_preferences": {
-      "name": "cli_agent_preferences",
-      "schema": "",
-      "columns": {
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "agent": {
-          "name": "agent",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "enabled": {
-          "name": "enabled",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "model": {
-          "name": "model",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'default'"
-        },
-        "models": {
-          "name": "models",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'[]'::jsonb"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "cli_agent_preferences_user_id_agent_pk": {
-          "name": "cli_agent_preferences_user_id_agent_pk",
-          "columns": ["user_id", "agent"]
-        }
-      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},

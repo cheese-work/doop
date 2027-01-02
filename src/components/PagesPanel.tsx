@@ -1,5 +1,6 @@
 import { findBranchPage, frameMountSource, pageMount, pageMountLabel, samePageMount } from '../../shared/mountPages'
 import { insertMountedScreens } from '../lib/mountedScreens'
+import { historicalBranchLabel, useBranchHistory } from './BranchHistory'
 import { AddMountPage, usePageMounts } from './AddMountPage'
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { nanoid } from 'nanoid'
@@ -72,6 +73,7 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
   const addButton = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const hasMounts = !!canvas && (canvas.pages?.some((page) => page.mount) || canvas.frames.some(frameMountSource))
+  const branchHistory = useBranchHistory()
   const mounts = usePageMounts(canvasId, connected && !!canvas, hasMounts)
   const [finishedOpen, setFinishedOpen] = useState(false)
   const [failure, setFailure] = useState<StateFailure | null>(null)
@@ -384,7 +386,8 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
   const row = (page: CanvasPageInfo) => {
     const source = pageMount(canvas, page)
     const choice = source && mounts.choices.find((entry) => samePageMount(entry.source, source))
-    const status = choice && !choice.build ? 'No build' : undefined
+    const historical = branchHistory[page.id]
+    const status = historical ? historicalBranchLabel[historical] : choice && !choice.build ? 'No build' : undefined
     const finished = !!page.finished
     const draggable = isOpenPage(page)
     const notOpenable = page.id === ARCHIVE_PAGE_ID
@@ -475,7 +478,10 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
               >
                 <span className="block truncate">{page.name}</span>
                 {isMountCanvas && !page.ledger && !notOpenable && (
-                  <span className="block truncate text-micro text-ink-faint" title={source && pageMountLabel(source)}>
+                  <span
+                    className={cn('block text-micro text-ink-faint', historical ? 'break-words' : 'truncate')}
+                    title={source && pageMountLabel(source)}
+                  >
                     {[
                       source ? pageMountLabel(source) : pageFrames(canvas, page.id).length ? 'Branch unknown' : '',
                       status,

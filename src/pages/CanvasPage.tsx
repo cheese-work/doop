@@ -1,3 +1,4 @@
+import { BranchHistoryProvider, historicalBranchLabel, useBranchHistory } from '../components/BranchHistory'
 import { frameMountSource } from '../../shared/mountPages'
 import { CAPTURE_PREFIX, pasteWebCapture } from '../lib/webCapture'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
@@ -233,19 +234,24 @@ const STARTER_HTML = `<!doctype html>
 </body>
 </html>`
 
-export function CanvasPage({
-  canvasId,
-  guest = false,
-  onSignUp,
-  onSignIn,
-}: {
+interface CanvasPageProps {
   canvasId: string
-  /** a signed-out visitor on a link-shared canvas: view only, no account
-   *  chrome, and a banner asking them to sign up (AccessBanner) */
+  /** A signed-out visitor on a link-shared canvas has view-only access. */
   guest?: boolean
   onSignUp?: () => void
   onSignIn?: () => void
-}) {
+}
+
+export function CanvasPage(props: CanvasPageProps) {
+  const loaded = useStore((s) => s.canvas?.id === props.canvasId)
+  return (
+    <BranchHistoryProvider canvasId={loaded ? props.canvasId : null}>
+      <CanvasPageContent {...props} />
+    </BranchHistoryProvider>
+  )
+}
+
+function CanvasPageContent({ canvasId, guest = false, onSignUp, onSignIn }: CanvasPageProps) {
   const t = useT()
   /* what the page reads of the canvas: never the whole object, which a drag
      replaces on every step (CODESTYLE, React and the store) */
@@ -339,6 +345,13 @@ export function CanvasPage({
     openCanvasId !== undefined && openCanvasName !== undefined ? { id: openCanvasId, name: openCanvasName } : null,
     canvasId,
   )
+  const branchHistory = useBranchHistory()
+  const emptyHistoricalPage = useStore(({ canvas, activePageId }) => {
+    const historical = activePageId ? branchHistory[activePageId] : undefined
+    return historical && canvas && activePageId && !pageFrames(canvas, activePageId).some(frameMountSource)
+      ? historicalBranchLabel[historical]
+      : undefined
+  })
   const mountPages = useStore(selectMountPages)
   /* Play starts on the selected frame, or on the page's flow start; the page
      holds only whether there is one, and the press works out which */
@@ -1280,6 +1293,14 @@ export function CanvasPage({
         style={chromeVars}
       >
         {find && find !== 'go' && !presenting && !uiHidden && <FindBar mode={find} {...findProps} step={findStep} />}
+        {emptyHistoricalPage && (
+          <div
+            className="pointer-events-none absolute inset-x-0 top-16 z-10 text-center text-label text-ink-soft"
+            role="status"
+          >
+            {emptyHistoricalPage} · No stored preview available
+          </div>
+        )}
         <Stage
           onAddFrame={addFrame}
           insets={stageInsets}

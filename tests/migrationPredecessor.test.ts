@@ -30,17 +30,18 @@ it('the candidate keeps every migration the C00 ledger has applied (C-8.3)', asy
   })
   expect(r).toMatchObject({ ok: true })
   /* 0046-0054 came in with the 0.14 merge, 0055-0065 (upstream 0049-0059, renumbered) with 0.15.0, 0066 is the G3 attestation + Multica task id, 0067 is canvases.project_id (CHE-6624), 0068 is the lifecycle UI schema (CHE-9389), 0069 is comment_events.actor_kind (CHE-9326), 0070 is the frame lock columns (CHE-8992), 0071 is the frame_pins tables (CHE-7062), 0072 is the ledger_landings receipt table (CHE-9675), 0073 is comments.source_ref, 0074 is the page_authors ledger (CHE-7082), 0075 is comments.annotation (CHE-12867), 0076-0081 are upstream v0.16.0 0060-0065, renumbered (RC-266), 0082 is upstream v0.17.0 0066 agent_webhooks, renumbered (RC-346), 0083 is the github_logins table (RC-459), 0084 is the followed screen-build branch (RC-647), 0085 versions stored GitHub logins (RC-459) */
-  expect(r.newMigrations).toHaveLength(50)
-  expect(r.newMigrations?.slice(-10)).toEqual([
+  expect(r.newMigrations).toHaveLength(51)
+  expect(r.newMigrations?.slice(-11)).toEqual([
     '0086_canvas_trash.sql',
     '0087_mount_shots.sql',
     '0088_non_screen_reason.sql',
-    '0089_oauth_provider.sql',
-    '0090_cli_agent_preferences.sql',
-    '0091_activity_canvas_at.sql',
-    '0092_tasks_by_canvas.sql',
-    '0093_folders_and_groups.sql',
-    '0094_canvas_previews.sql',
-    '0095_describe_skipped.sql',
+    '0089_comment_mount_source.sql',
+    '0090_oauth_provider.sql',
+    '0091_cli_agent_preferences.sql',
+    '0092_activity_canvas_at.sql',
+    '0093_tasks_by_canvas.sql',
+    '0094_folders_and_groups.sql',
+    '0095_canvas_previews.sql',
+    '0096_describe_skipped.sql',
   ])
 })

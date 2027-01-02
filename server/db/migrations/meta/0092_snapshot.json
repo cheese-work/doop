@@ -1,6 +1,6 @@
 {
-  "id": "6b9f790a-4cd8-4129-8af3-2f2c98d80bb1",
-  "prevId": "0ab3b5e2-a618-46fa-bfef-27cece9f25aa",
+  "id": "9c272536-dad9-4abb-b595-d7650433444a",
+  "prevId": "c1f07bea-ba85-4aac-88fe-4db0b8bab444",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1242,6 +1242,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "mount_source": {
+          "name": "mount_source",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "annotation": {
           "name": "annotation",
           "type": "jsonb",
@@ -2183,12 +2189,6 @@
           "columns": [
             {
               "expression": "canvas_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -5443,31 +5443,9 @@
               "isExpression": false,
               "asc": true,
               "nulls": "last"
-            },
-            {
-              "expression": "started_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
             }
           ],
           "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "tasks_open_idx": {
-          "name": "tasks_open_idx",
-          "columns": [
-            {
-              "expression": "canvas_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"tasks\".\"ended_at\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}

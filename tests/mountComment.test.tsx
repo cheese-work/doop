@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { Canvas, Frame } from '../shared/types'
+import { mountMarkerHtml } from '../shared/mountApps'
+import { MountPageViewContext } from '../src/lib/mountPageView'
 import { SourceRefSchema } from '../shared/comments'
 import { mountCommentHit, mountNodeSourceRef, parseMountSourceLocation, resolveMountHit } from '../src/lib/mountComment'
 import { emptyMountState, type MountNode } from '../src/lib/neutralMountBridge'
@@ -186,6 +188,53 @@ describe('CHE-12866 Comment tool on a mount frame', () => {
         file: 'app/src/main/kotlin/Screen.kt',
         line: 22,
       }),
+    })
+  })
+
+  it('posts the node bounds in frame coordinates when a wider variant is fitted', async () => {
+    const url = '/api/mounts/apps/sample/main/?screen=Home'
+    const view = { id: '411.en', width: 411, locale: 'en', textSize: 100 }
+    const cta = node('cta', 'Button', [311, 100, 35, 30], 'Home.kt:12')
+    const fitted = { ...frame, width: 360, html: mountMarkerHtml(url) }
+    act(() => {
+      useStore.setState((s) => ({ canvas: { ...s.canvas!, frames: [fitted] } }))
+      root.render(
+        <TooltipProvider>
+          <MountPageViewContext.Provider
+            value={{
+              source: '/api/mounts/apps/sample/main/meta.json',
+              requested: view.id,
+              selected: view,
+              views: [view],
+              loading: false,
+              failed: false,
+            }}
+          >
+            <FrameView frame={fitted} layoutZoom={1} mounted={false} />
+          </MountPageViewContext.Provider>
+        </TooltipProvider>,
+      )
+    })
+    act(() => {
+      useStore.getState().patchMountFrame(frame.id, { nodes: [cta] })
+      useStore.getState().select(frame.id)
+      useStore
+        .getState()
+        .requestMountAnnotation({ frameId: frame.id, gesture: { kind: 'layer', at: { x: 285, y: 96 } } })
+    })
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea')!
+    expect(textarea).not.toBeNull()
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+    act(() => {
+      setter.call(textarea, 'Button is too small')
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const post = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (button) => button.textContent?.trim() === 'Post',
+    )!
+    await act(async () => post.click())
+    expect(addComment.mock.calls[0]?.[1]).toMatchObject({
+      sourceRef: { nodeId: 'cta', boundsPx: { left: 272, top: 87, right: 304, bottom: 114 } },
     })
   })
 })

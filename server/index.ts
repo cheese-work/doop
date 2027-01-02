@@ -2648,6 +2648,16 @@ app.get('/api/canvases/:id/github/build-choices', async (req, res) => {
   }
 })
 
+app.get('/api/canvases/:id/github/branch-history', async (req, res) => {
+  const canvas = await requireDurableCanvas(req, res, req.params.id)
+  if (!canvas) return
+  try {
+    res.json({ pages: await github.branchHistory(canvas) })
+  } catch {
+    res.status(502).json({ error: 'could not read branch history' })
+  }
+})
+
 /* A build starts only from a signed-in person's click: owners and members (who all edit), never a share link. */
 app.post('/api/canvases/:id/github/builds', async (req, res) => {
   const c = await requireDurableCanvas(req, res, req.params.id)
