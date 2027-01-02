@@ -1,3 +1,4 @@
+import type { FigmaJobResult } from '../../../shared/figmaJobs.ts'
 import { BarPill } from '../../components/TopBar'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Button } from '../../components/ui/button'
@@ -88,9 +89,6 @@ export function FigmaCard({
   )
 }
 
-type Choice = { id: string; name: string }
-type ImportResult = { frames?: Choice[]; imported?: Choice[]; skipped?: number; fallbacks?: Choice[] }
-
 type ImportStatus = { message: string; title?: string }
 const offlineStatus: ImportStatus = {
   title: 'Offline',
@@ -125,41 +123,56 @@ export function FigmaBar({
     return () => cancelAnimationFrame(frame)
   }, [open])
   const [busy, setBusy] = useState(false)
-  const [frames, setFrames] = useState<Choice[]>([])
-  const [selected, setSelected] = useState<string[]>([])
-  const [status, setStatus] = useState<ImportStatus | null>(null)
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (busy) return
-    if (!navigator.onLine) {
-      setStatus(offlineStatus)
-      return
+  const [job, setJob] = useState<FigmaJobResult | null>(null)
+  const [failure, setFailure] = useState<ImportStatus | null>(null)
+  const endpoint = `/api/canvases/${canvasId}/figma`
+  const failed = job?.frames.filter((frame) => frame.state === 'failed') ?? []
+  const progress =
+    job?.total == null ? 'Preparing Figma import…' : `${job.frames.length - failed.length} of ${job.total} imported`
+  const status =
+    failure ??
+    (job && {
+      title: job.recovery ? (job.recovery === 'reconnect' ? 'Reconnect Figma' : 'Access denied') : undefined,
+      message: job.retryAt
+        ? `${progress}. Resuming at ${new Date(job.retryAt).toLocaleTimeString()}.`
+        : (job.error ?? `${progress}${failed.length ? `, ${failed.length} failed` : ''}`),
+    })
+  useEffect(() => {
+    let active = true
+    let timer: ReturnType<typeof setTimeout>
+    async function refresh() {
+      try {
+        const result = await req<FigmaJobResult | null>(`${endpoint}/jobs`)
+        if (active) setJob(result)
+      } catch {
+        // The next refresh recovers the receipt after reconnecting.
+      }
+      if (active) timer = setTimeout(refresh, 1000)
     }
+    void refresh()
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [endpoint])
+  async function importRequest(path: string, data: object) {
     setBusy(true)
+    setFailure(null)
     try {
-      const result = await req<ImportResult>(
-        `/api/canvases/${canvasId}/figma`,
-        json({
-          url,
-          pageId,
-          frame_ids: selected.length ? selected : undefined,
-        }),
-      )
-      const fallbacks = result.fallbacks?.map(({ name }) => name).join(', ')
-      setStatus(
-        result.frames
-          ? null
-          : {
-              message: `Imported ${result.imported?.length ?? 0}. Skipped ${result.skipped ?? 0}.${fallbacks ? ` Used images for ${fallbacks}.` : ''}`,
-            },
-      )
-      setFrames((before) => result.frames ?? before.filter(({ id }) => !selected.includes(id)))
-      setSelected([])
+      setJob(await req<FigmaJobResult>(path, json(data)))
     } catch (error) {
-      setStatus(importFailure(error))
+      setFailure(importFailure(error))
     } finally {
       setBusy(false)
     }
+  }
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!navigator.onLine) {
+      setFailure(offlineStatus)
+      return
+    }
+    await importRequest(endpoint, { url, pageId })
   }
   if (!open && !busy && !status) return null
   return (
@@ -210,41 +223,31 @@ export function FigmaBar({
                   value={url}
                   onChange={(event) => {
                     setUrl(event.target.value)
-                    if (status?.title) setStatus(null)
-                    setFrames([])
-                    setSelected([])
+                    setFailure(null)
                   }}
                 />
               </label>
-              {frames.length > 0 && (
-                <div aria-label="Choose up to 25 frames" className="flex flex-wrap gap-1">
-                  {frames.map(({ id, name }) => (
-                    <Button
-                      key={id}
-                      size="sm"
-                      variant={selected.includes(id) ? 'default' : 'bare'}
-                      aria-pressed={selected.includes(id)}
-                      disabled={busy || (selected.length >= 25 && !selected.includes(id))}
-                      onClick={() =>
-                        setSelected((before) =>
-                          before.includes(id) ? before.filter((item) => item !== id) : [...before, id],
-                        )
-                      }
-                    >
-                      {name}
-                    </Button>
-                  ))}
-                </div>
-              )}
-              <Button
-                type="submit"
-                variant="primary"
-                className="md:justify-self-start"
-                disabled={busy || (frames.length > 0 && !selected.length)}
-              >
-                {busy ? 'Importing…' : selected.length ? `Import ${selected.length}` : 'Import'}
+              <Button type="submit" variant="primary" className="md:justify-self-start" disabled={busy}>
+                {busy ? 'Importing…' : 'Import'}
               </Button>
             </form>
+            {job && (job.state === 'paused' || (job.state === 'done' && failed.length > 0)) && (
+              <Button
+                size="sm"
+                variant="default"
+                disabled={busy}
+                onClick={() => void importRequest(`${endpoint}/jobs?id=${job.id}`, {})}
+              >
+                Retry
+              </Button>
+            )}
+            {job?.frames
+              .filter((frame) => frame.error || frame.fallbacks?.length)
+              .map((frame) => (
+                <p key={frame.figmaId} className="text-copy">
+                  {frame.name} · {frame.error ?? `Images: ${frame.fallbacks?.join(', ')}`}
+                </p>
+              ))}
           </div>
         </section>
       )}
