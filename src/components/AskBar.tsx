@@ -1,9 +1,9 @@
-import { AskPictures } from './AskPictures'
 import { createPortal } from 'react-dom'
 import { Textarea } from './ui/textarea'
 import { captureAsk, followAsk, type AskSource, type AskPair } from '../lib/askCrops'
 import { useState } from 'react'
-import { api } from '../lib/api'
+import { backFromAsk, picturesPath, SavedAsk } from './SavedAsk'
+import { api, req } from '../lib/api'
 import { useStore } from '../lib/store'
 import { findMountNode, parseMountNodeId } from '../lib/neutralMountBridge'
 import { buildLayerTree, findLayer, layerName } from '../lib/layers'
@@ -28,7 +28,13 @@ export function AskBar({
   const frame = useStore((s) => s.canvas?.frames.find((f) => f.id === pick?.frameId))
   const nodes = useStore((s) => pick && s.mountFrames[pick.frameId]?.nodes)
   const connected = useStore((s) => s.connected)
-  const [sent, setSent] = useState<{ card: AgentTask; label: string; before: boolean; pair?: AskPair | null }>()
+  const [sent, setSent] = useState<{
+    card: AgentTask
+    label: string
+    before: boolean
+    pair?: AskPair | null
+    saveFailed?: boolean
+  }>()
   const live = useStore((s) => sent && s.tasks.find((t) => t.id === sent.card.id))
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
@@ -38,9 +44,25 @@ export function AskBar({
   function follow(card: AgentTask, before?: AskSource) {
     if (!before) return
     followAsk(canvasId, card, before, (pair) => {
+      if (pair)
+        void req(picturesPath(canvasId, card.id), { method: 'POST', body: JSON.stringify(pair) }).catch(() => {
+          setSent((current) => (current?.card.id === card.id ? { ...current, saveFailed: true } : current))
+        })
       setSent((current) => (current?.card.id === card.id ? { ...current, pair } : current))
     })
   }
+  const comparing = useStore((s) => s.askCompare)
+  if (comparing)
+    return (
+      <Button
+        ref={rowRef}
+        className={rowRef ? 'absolute left-3 top-full mt-2' : 'max-md:absolute max-md:left-3 max-md:top-27 max-md:h-11'}
+        aria-label="Back from comparison"
+        onClick={backFromAsk}
+      >
+        ← Back · Before and after
+      </Button>
+    )
   if (hidden || (!sent && (!pick || !frame))) return null
   const layer = pick && frame && !nodes && findLayer(buildLayerTree(frame.html), pick.selector)
   const label =
@@ -97,14 +119,19 @@ export function AskBar({
           : 'border-b border-line-soft p-3 text-body'
       }
     >
-      <strong>{label}</strong>
+      <strong>Agents · {label}</strong>
       <p>
         {error ||
           (!connected ? 'Offline' : card?.failureReason || card?.reply || (card?.endedAt ? 'Finished' : 'Working…'))}
       </p>
+      {sent?.saveFailed && <p>Pictures could not be saved.</p>}
       {card?.endedAt &&
         !card.failedAt &&
-        (pair ? <AskPictures pair={pair} /> : <p>{pair === null ? 'Preview unavailable' : 'Waiting for preview…'}</p>)}
+        (pair ? (
+          <SavedAsk key={card.id} id={card.id} current={pair} />
+        ) : (
+          <p>{pair === null ? 'Preview unavailable' : 'Waiting for preview…'}</p>
+        ))}
     </section>
   )
   return (
@@ -112,7 +139,7 @@ export function AskBar({
       <div
         data-ask-row
         ref={rowRef}
-        className={`flex min-w-0 flex-1 items-center gap-2 rounded-pill border border-line-soft bg-surface px-2 text-body shadow-sm ${rowRef ? 'absolute inset-x-3 top-full mt-2 mx-auto max-w-2xl' : 'max-md:absolute max-md:inset-x-3 max-md:top-27'}`}
+        className={`flex min-w-0 flex-1 items-center gap-2 rounded-card border border-line-soft bg-surface px-2 text-body shadow-sm ${rowRef ? 'absolute inset-x-3 top-full mt-2 mx-auto max-w-2xl' : 'max-md:absolute max-md:inset-x-3 max-md:top-27'}`}
       >
         <strong className="max-w-[34%] truncate px-1" title={label}>
           {label}

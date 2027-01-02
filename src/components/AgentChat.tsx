@@ -1,3 +1,4 @@
+import { SavedAsk } from './SavedAsk'
 import { useLayoutEffect, useMemo, useRef } from 'react'
 import { useStore } from '../lib/store'
 import { authClient } from '../lib/auth'
@@ -92,6 +93,7 @@ function AgentAnswer({ turn }: { turn: ChatTurn }) {
     return (
       <>
         <Markdown source={turn.reply} />
+        {turn.state === 'done' && <SavedAsk id={turn.id} />}
         {failure}
       </>
     )

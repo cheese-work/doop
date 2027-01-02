@@ -75,6 +75,7 @@ import { visibleGuides } from '../lib/guides'
 import { gesture } from '../lib/gesture'
 import { resolvePointerAction } from '../lib/tools'
 import { FrameContextMenu } from './FrameContextMenu'
+import { backFromAsk, comparisonBounds } from './SavedAsk'
 import { MountCompareOverlay } from './MountCompareOverlay'
 import { FrameApprovalBadge } from './FrameApproval'
 import { ElementContextMenu, type LiveHit } from './ElementContextMenu'
@@ -585,6 +586,7 @@ export const FrameView = memo(function FrameView({
   const compactPreview = previewSize !== 'full'
   const [compareUrl, setCompareUrl] = useState<string | null>(null)
   if (compareUrl && (!soleSelected || hidden || compareUrl !== mountUrl)) setCompareUrl(null)
+  const askPair = useStore((s) => (s.askCompare?.frameId === frame.id ? s.askCompare.pair : undefined))
   const comparing = Boolean(compareUrl)
   function toggleCompare() {
     select(frame.id)
@@ -3406,7 +3408,12 @@ export const FrameView = memo(function FrameView({
             className="pointer-events-none absolute inset-0"
             style={{ zIndex: lifted ? SELECTION_CHROME_Z : undefined }}
           >
-            {comparing && <MountCompareOverlay frameId={frame.id} onClose={() => setCompareUrl(null)} />}
+            {askPair && (
+              <div className="absolute" style={comparisonBounds(askPair)}>
+                <MountCompareOverlay frameId={frame.id} pair={askPair} onClose={backFromAsk} />
+              </div>
+            )}
+            {!askPair && comparing && <MountCompareOverlay frameId={frame.id} onClose={() => setCompareUrl(null)} />}
             {mountUrl && soleSelected && !stream && (
               <MountControlBar frameId={frame.id} comparing={comparing} onCompare={toggleCompare} />
             )}

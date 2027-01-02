@@ -20,7 +20,12 @@ it.each([1440, 390, 901, 1023, 1024, 1152, 1280, 1366])(
       color: 'blue',
       agentName: 'Doop',
     }
-    await openCanvasPage(page, [frame], '', {}, { '/api/canvases/c/cards': task })
+    const answers: Record<string, unknown> = { '/api/canvases/c/cards': task }
+    const url = '/api/canvases/c/cards/ask/pictures'
+    page.on('request', (r) => {
+      if (r.url().endsWith(url) && r.method() === 'POST') answers[url] = JSON.parse(r.postData()!)
+    })
+    await openCanvasPage(page, [frame], '', {}, answers)
     await page.evaluate(() => window.canvasPageHarness.connect())
     await page.evaluate(() => document.querySelector<HTMLButtonElement>('header button[aria-label="Dismiss"]')?.click())
     await page.waitForFunction(() => window.canvasPageHarness.viewport().x !== 0)
@@ -56,7 +61,12 @@ it.each([1440, 390, 901, 1023, 1024, 1152, 1280, 1366])(
           document.querySelector('[aria-label="Close request"],textarea[placeholder="Ask for a change"]')?.parentElement
         const reply = document.querySelector('section[aria-live="polite"]')
         const errors: string[] = []
-        for (const ask of [row, reply]) {
+        for (const ask of [
+          row,
+          reply,
+          document.querySelector('[data-testid=mount-compare-overlay]'),
+          document.querySelector('[data-ask-pictures]'),
+        ]) {
           if (!ask) continue
           const a = ask.getBoundingClientRect()
           for (const control of document.querySelectorAll(
@@ -104,6 +114,7 @@ it.each([1440, 390, 901, 1023, 1024, 1152, 1280, 1366])(
         {
           ...t,
           endedAt: Date.now(),
+          queuedBy: 'Tester',
           reply: 'Pinned Pay to the bottom',
           askRender: { frameId: 'pay', updatedAt: 2, rendered: 0 },
         },
@@ -142,12 +153,72 @@ it.each([1440, 390, 901, 1023, 1024, 1152, 1280, 1366])(
       [positions[0]![0], 255, 34],
     ])
     await snap('reply')
+    if (width === 1440) {
+      const composer = 'textarea[aria-label="Ask the Doop Agent"]'
+      await page.click(composer)
+      await page.keyboard.type('Follow up')
+      expect(await page.$eval(composer, (el) => (el as HTMLTextAreaElement).value)).toBe('Follow up')
+      await page.$eval(composer, (el) => (el as HTMLTextAreaElement).select())
+      await page.keyboard.press('Backspace')
+    }
+    await page.evaluate(() => window.canvasPageHarness.setViewport(31, 87, 0.8))
+    const original = await page.evaluate(() => window.canvasPageHarness.viewport())
+    await page.locator('::-p-text(Compare on canvas)').setTimeout(3000).click()
+    await page.waitForSelector('[data-testid=mount-compare-overlay] input', { timeout: 3000 })
+    await page.waitForFunction((x) => window.canvasPageHarness.viewport().x !== x, { timeout: 3000 }, original.x)
+    await page.keyboard.press('ArrowRight')
+    await page.waitForFunction(
+      () => {
+        const b = document.querySelector('[aria-label="Back from comparison"]')!
+        const { left, right, top } = b.getBoundingClientRect()
+        return [left + 4, right - 4].every((x) => b.contains(document.elementFromPoint(x, top + 12)))
+      },
+      { timeout: 2000 },
+    )
+    await page.waitForFunction(
+      async () => {
+        const images = [...document.querySelectorAll<HTMLImageElement>('[data-testid=mount-compare-overlay] img')]
+        if (images.length !== 2 || images.some((img) => !img.naturalWidth)) return false
+        const rect = images[0]!.getBoundingClientRect()
+        if (rect.left < 0 || rect.right > innerWidth || rect.top < 0 || rect.bottom > innerHeight || !rect.width)
+          return false
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        const next = images[0]!.getBoundingClientRect()
+        return rect.x === next.x && rect.y === next.y && rect.width === next.width
+      },
+      { timeout: 4000 },
+    )
+    const stored = answers[url] as { before: { bounds: object; png: string }; after: { bounds: object; png: string } }
+    expect(stored.before.bounds).toEqual(stored.after.bounds)
+    expect(
+      await page.$$eval('[data-testid=mount-compare-overlay] img', (images) =>
+        images.map((i) => i.getAttribute('src')),
+      ),
+    ).toEqual([stored.after, stored.before].map((side) => 'data:image/png;base64,' + side.png))
+    await snap('compare')
+    await page.locator('button[aria-label="Back from comparison"]').setTimeout(3000).click()
+    await page.waitForFunction(
+      (v) => JSON.stringify(window.canvasPageHarness.viewport()) === JSON.stringify(v),
+      { timeout: 3000 },
+      original,
+    )
+    expect(await page.$('[data-testid=mount-compare-overlay]')).toBeNull()
+    await snap('back')
     await page.click('[aria-label="Close request"]')
+    if (width === 1440) {
+      await page.evaluate(() => window.canvasPageHarness.patchFrame('pay', { html: '<h1>B3</h1>', updatedAt: 4 }))
+      await page.locator('::-p-text(View change)').setTimeout(3000).click()
+      await page.waitForSelector('img[alt="Before"]', { timeout: 3000 })
+      await snap('reopened')
+      expect(await page.$eval('img[alt="After"]', (el) => el.getAttribute('src'))).toBe(
+        'data:image/png;base64,' + (answers[url] as { after: { png: string } }).after.png,
+      )
+    }
   },
   20000,
 )
 
-it.each(['stay', 'pan away', 'switch pages', 'retry from Activity'])(
+it.each(['stay', 'pan away', 'switch pages', 'retry from Activity', 'close early'])(
   'captures the matching render when users %s during Ask',
   async (mode) => {
     const page = await pages.open()
@@ -186,6 +257,10 @@ it.each(['stay', 'pan away', 'switch pages', 'retry from Activity'])(
     await page.locator('textarea[placeholder="Ask for a change"]').fill(task.status)
     await page.keyboard.press('Enter')
     await page.waitForSelector('[aria-label="Close request"]', { timeout: 4000 })
+    if (mode === 'close early') await page.click('[aria-label="Close request"]')
+    const saved = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/cards/ask/pictures'), {
+      timeout: 10000,
+    })
     await page.evaluate((away) => {
       const h = window.canvasPageHarness
       h.pick(null)
@@ -214,6 +289,13 @@ it.each(['stay', 'pan away', 'switch pages', 'retry from Activity'])(
       await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 2300)))
       expect(await page.$('[data-frame-key="pay"]')).toBeNull()
       await page.evaluate(() => window.canvasPageHarness.setActivePage('shop'))
+    }
+    const pair = JSON.parse((await saved).postData()!)
+    expect(pair.after.png).toBeTruthy()
+    expect(pair.before.png).not.toBe(pair.after.png)
+    if (mode === 'close early') {
+      expect(await page.$('[aria-label="Close request"]')).toBeNull()
+      return
     }
     await page.waitForSelector('img[alt="After"]', { timeout: 6000 })
     expect(await page.$eval('img[alt="After"]', (el) => el.getAttribute('src'))).not.toBe(

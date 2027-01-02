@@ -158,6 +158,7 @@ import { mountAgentApi } from './agentApi.ts'
 import { createImportedWebpageFrame } from './webpageImport.ts'
 import { RendererBusyError } from './renderBrowser.ts'
 import { MountNotRenderableError } from './mountRender.ts'
+import { pictures, savePictures, readPictures } from './askPairs.ts'
 import { compareMountShots, recordMountShot } from './mountShots.ts'
 import { getAsset, reconcileAssetRefs, beginTicketUpload, endTicketUpload, createAsset } from './assets.ts'
 import * as ingest from './ingest.ts'
@@ -4664,6 +4665,28 @@ app.post('/api/canvases/:id/cards', async (req, res) => {
     return res.status(404).json({ error: 'Canvas or selected targets no longer available' })
   }
   res.json(card)
+})
+
+const picturePath = '/api/canvases/:canvasId/cards/:id/pictures'
+app.get(picturePath, async (req, res) => {
+  const { canvasId, id } = req.params
+  if (!requireCanvas(req, res, canvasId, 'view')) return
+  const pair = await readPictures(canvasId, id)
+  res
+    .set('Cache-Control', 'private, no-store')
+    .status(pair ? 200 : 404)
+    .json(pair)
+})
+app.post(picturePath, async (req, res) => {
+  const { canvasId, id } = req.params
+  if (!requireCanvas(req, res, canvasId, 'edit')) return
+  const card = actions.getTasks(canvasId).find((c) => c.id === id)
+  if (!card?.endedAt || card.failedAt || card.queuedByUserId !== req.user!.id || !actions.isElementAsk(card))
+    return res.sendStatus(403)
+  const pair = pictures.safeParse(req.body)
+  if (!pair.success) return res.sendStatus(400)
+  await savePictures(canvasId, id, pair.data, card.endedAt)
+  res.json({ ok: true })
 })
 
 app.post('/api/canvases/:canvasId/cards/:id/done', (req, res) => {

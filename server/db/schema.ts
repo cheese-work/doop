@@ -321,6 +321,22 @@ export const snapshotBlobs = pgTable(
   (t) => [primaryKey({ columns: [t.canvasId, t.hash] })],
 )
 
+const picture = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' })
+export const askPairs = pgTable(
+  'ask_pairs',
+  {
+    id: text('id').primaryKey(),
+    canvasId: text('canvas_id')
+      .notNull()
+      .references(() => canvases.id, { onDelete: 'cascade' }),
+    takenAt: bigint('taken_at', { mode: 'number' }).notNull(),
+    before: picture('before').notNull(),
+    after: picture('after').notNull(),
+    bounds: jsonb('bounds').$type<unknown[]>().notNull(),
+  },
+  (t) => [index('ask_pairs_canvas_time').on(t.canvasId, t.takenAt)],
+)
+
 export const mountShots = pgTable(
   'mount_shots',
   {
