@@ -251,7 +251,9 @@ health, restart counts, delay, lock wait, and the read-back time, confirm time a
 beside it. Values that are not the exact shape they should be are dropped. Tofu or c00-hermes-devops copies the
 read-back values to CHE-2752.
 
-Every 15 minutes, `cd-live-revision.yml` reads C00's `/healthz` on the X99 gate runner with a read-only token.
+After each eligible non-lift run, `cd-deploy.yml` reads C00's `/healthz` and uploads `c00-live-observation`.
+The deploy path never depends on this observation. Every 15 minutes, the hosted `cd-live-revision.yml` reads the
+latest observation with a read-only token and preserves its original timestamp in `live-evidence`.
 The optional `record-live` job uses a separate `ubuntu-latest` runner with `deployments: write`.
 Only the exact repo variable value `CD_RECORD_LIVE=true` enables writes. Leave the flag and `delivery_gate` off
 pending the controlled live-record and Multica-ingestion verification.
@@ -298,8 +300,9 @@ A D2 run whose `deploy` job was skipped never touched C00: with no evidence it i
 deployed candidate is never treated as overdue, and an unreachable `/healthz` never passes, because of missing history.
 The decisions are pure functions in `scripts/cd-watch.mjs`, tested in `tests/cdWatch.test.ts`.
 
-- `cd-live-revision.yml` (on `cheese-x99-gate`, schedule only, `7,22,37,52 * * * *`): reads
-  `https://$DOOP_C00_HOST/healthz` over the tailnet and fails when the revision is behind the last successful D2 SHA.
+- `cd-live-revision.yml` (GitHub-hosted, schedule only, `7,22,37,52 * * * *`): compares the C00 observation with the
+  last successful D2 SHA. A missing observation or one over 12 hours old fails the check. A healthy observation
+  predating the last confirmed deployment waits for newer evidence before comparing the SHA.
   Ahead is fine (a deploy whose evidence is not written yet); a diverged, missing, malformed or `unknown` revision
   fails. With a proven `none` (no successful D2 yet) there is no SHA to compare with, but `/healthz` must still answer
   `ok: true` with a 40-hex revision; with `unknown` it fails.
@@ -311,7 +314,7 @@ The decisions are pure functions in `scripts/cd-watch.mjs`, tested in `tests/cdW
   without the arg, or a dev run, reports `unknown`.
 
 Read-back before the switch: before `DOOP_DEPLOY_TRAIN` is set to `on`, the watcher shows a green scheduled run on
-the Actions page (`gh run list --workflow cd-live-revision.yml --event schedule`) from after the merge of this slice. The live watcher reads the doop host from repo variable
+the Actions page (`gh run list --workflow cd-live-revision.yml --event schedule`) from after the merge of this slice. The C00 observer reads the doop host from repo variable
 `DOOP_C00_HOST` (host name on C00's tailnet, no scheme, port allowed); when it is unset or blank it uses the default
 `c00Host` in `scripts/cd-watch.mjs` (`congvc-c00.taila6fa8a.ts.net:34443`, the doop port on C00). Set the variable only to override it.
 
@@ -324,7 +327,7 @@ the Actions page (`gh run list --workflow cd-live-revision.yml --event schedule`
 | Repo variable | `DOOP_DEPLOY_TRAIN`       | required; `on` runs the train, absent or anything else skips every scheduled run (`image.yml` passes it too)                                                                                                                             |
 | Repo variable | `C00_DOOP_PG_CONTAINER`   | optional; empty, `c00.sh` finds the compose project's `db` service                                                                                                                                                                       |
 | Repo variable | `C00_DEPLOY_AUTHORIZERS`  | extra logins, e.g. the agent-merge identity                                                                                                                                                                                              |
-| Repo variable | `DOOP_C00_HOST`           | optional override; default in `scripts/cd-watch.mjs` `c00Host`; read by `cd-live-revision.yml`                                                                                                                                           |
+| Repo variable | `DOOP_C00_HOST`           | optional override; default in `scripts/cd-watch.mjs` `c00Host`; read by `cd-deploy.yml`                                                                                                                                           |
 | Repo variable | `CD_RECORD_LIVE`          | default off; only exact `true` permits live publication; keep unset pending real deployment and ingestion proof                                                                                                                          |
 | Repo variable | `DOOP_CD_WATCH_ALARM`     | optional advisory switch (RC-148); exactly `off` makes the live watcher's alarm a warning, unset or anything else keeps it; read by `cd-live-revision.yml`                                                                               |
 | Repo variable | `MAIN_RED_PAUSED`         | empty, or a reason to pause                                                                                                                                                                                                              |

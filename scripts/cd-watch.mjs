@@ -3,7 +3,7 @@
 //   freshness  (no workflow runs it: RC-273 removed its watcher)  C-7.1: a slot 45 min old with a qualified candidate
 //              ahead of the last successful D2 SHA and no D2 run since: one `schedule_backup` dispatch. At 90 min:
 //              fail the run, and still send that one dispatch when no D2 run exists since the slot (CHE-10498). A failed D1 build is rerun once.
-//   live       (cd-live-revision.yml, on cheese-x99-gate)      C-7.2: C00's /healthz revision must not be behind
+//   live       (cd-live-revision.yml, GitHub-hosted)      C-7.2: C00's /healthz revision must not be behind
 //              the last successful D2 SHA.
 // "Last successful D2 SHA" has four answers: known (a SHA), pending (a young D2 run may still confirm: the SHA comparison waits, the 90 min alarm and the health check do not), none (a proven first deployment: every D2 run is readable
 // and none was confirmed) and unknown (the history cannot be read). Unknown fails both watchers visibly; it is never
@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { recordLive } from './deploy-live-record.mjs'
-import { assertBranch, gitIsAncestor, pickCandidate } from './deploy-gate.mjs'
+import { assertBranch, gitIsAncestor, onlyLiveObservationPending, pickCandidate } from './deploy-gate.mjs'
 
 const MIN = 60_000
 const RECORD_ENV = 'c00-doop'
@@ -31,6 +31,7 @@ const DISPATCH_AFTER = 45 * MIN
 const ALARM_AFTER = 90 * MIN
 const SKEW = 5 * MIN // runner clock against GitHub clock
 const RERUN_WINDOW = 30 * 24 * 60 * MIN // GitHub allows a rerun up to 30 days after the run
+const MAX_LIVE_AGE = 12 * 60 * MIN
 const STUCK_AFTER = 3 * 60 * MIN // D2's job timeouts add up to under 2 h
 // Where C00 serves doop's /healthz over the tailnet (host[:port], no scheme). Repo variable DOOP_C00_HOST overrides it; a
 // missing or blank variable is not a failure (CHE-9479). Documented in deploy/cd/README.md.
@@ -67,7 +68,7 @@ export function lastSlot(nowMs) {
 // dispatch.
 const LIFT_SKIPS = ['suspended', 'unreadable']
 const WAIT_SKIPS = ['busy', 'armed']
-// The alarm's owner: a quiet slot with no live run at all points at the X99 runner (c00-hermes-devops); otherwise the CD lane.
+// The alarm's owner: a quiet slot with no live run at all points at the runner (c00-hermes-devops); otherwise the CD lane.
 const QUIET_OWNER = { runnerDown: 'c00-hermes-devops', otherwise: 'CD lane' }
 
 // RC-148: the watchers' one advisory switch, repo variable DOOP_CD_WATCH_ALARM. Exactly `off` turns an alarm into a
@@ -226,7 +227,7 @@ export function slotCandidate(runs, slotMs, deployedSha = null) {
 //   followUpD2     a D2 run was created after the skipped run (the one dispatch after a busy run already went out);
 //   confirmed      confirmedSinceSlot: a D2 run since the slot confirmed the candidate (a real deployment, delivered);
 //   quiet          quietSlotProof for the slot, used only when the candidate is already deployed and nothing confirmed it;
-//   runnerSeen     a cd-live-revision run exists since the slot (false points the quiet alarm at the X99 runner);
+//   runnerSeen     a cd-live-revision run exists since the slot (false points the quiet alarm at the runner);
 // `candidate.createdMs` (FP-05) is when the candidate landed on cheese/main: one that landed after the slot is not due yet.
 // Result: what to do, why, whether to rerun the failed D1 build, and a `diagnosis` on an alarm.
 export function freshness({
@@ -337,7 +338,7 @@ export function freshness({
 // C-7.2. `body` is what /healthz answered (null when it did not answer or was not JSON), `deployed` the last
 // successful D2 SHA (known, none or unknown), `isAncestor(a, b)` whether a is an ancestor of b. Fails closed on anything
 // unusable: an unknown history, and a /healthz that does not answer, even before any D2 succeeded.
-export async function liveVerdict({ body, deployed, isAncestor }) {
+export async function liveVerdict({ body, deployed, isAncestor, observedAt }) {
   if (deployed.state === 'unknown') {
     return { ok: false, reason: `the last successful D2 SHA is unknown: ${deployed.reason}` }
   }
@@ -354,6 +355,9 @@ export async function liveVerdict({ body, deployed, isAncestor }) {
     return { ok: true, reason: `no successful D2 yet: nothing to compare live ${short(live)} with` }
   }
   const last = deployed.sha
+  if (observedAt < deployed.confirmedAt) {
+    return { ok: true, reason: 'healthy observation predates the last confirmed D2; waiting for a newer observation' }
+  }
   if (live === last) return { ok: true, reason: `live ${short(live)} is the last successful D2` }
   if (await isAncestor(live, last)) {
     return { ok: false, reason: `live ${short(live)} is behind the last successful D2 ${short(last)}` }
@@ -380,7 +384,15 @@ export async function liveVerdict({ body, deployed, isAncestor }) {
 // evidence reads. `listRuns(page)` gives D2 runs of any status, newest created first, an empty page at the end;
 // `read(id)` gives a run's deploy-evidence, or null when it has none. `deploySkipped(id)` (optional) says whether the
 // run's `deploy` job was skipped in every attempt.
-export async function lastDeployed({ recorded, listRuns, read, deploySkipped, maxScan = 100, nowMs = Date.now() }) {
+export async function lastDeployed({
+  recorded,
+  listRuns,
+  read,
+  deploySkipped,
+  maxScan = 100,
+  nowMs = Date.now(),
+  deployFinished = async () => false,
+}) {
   let best =
     SHA40.test(recorded?.sha ?? '') && Number.isFinite(recorded?.confirmedAt)
       ? {
@@ -391,7 +403,15 @@ export async function lastDeployed({ recorded, listRuns, read, deploySkipped, ma
         }
       : null
   const unknown = (reason) => ({ state: 'unknown', reason })
-  const answer = () => (best ? { state: 'known', sha: best.sha, source: best.source } : { state: 'none' })
+  const answer = () =>
+    best
+      ? {
+          state: 'known',
+          sha: best.sha,
+          source: best.source,
+          confirmedAt: best.confirmedAt,
+        }
+      : { state: 'none' }
   const when = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z')
   let reads = 0
   for (let page = 1; ; page++) {
@@ -402,7 +422,7 @@ export async function lastDeployed({ recorded, listRuns, read, deploySkipped, ma
       const created = Date.parse(run.created_at)
       const updated = Date.parse(run.updated_at)
       if (best && created < best.confirmedAt - RERUN_WINDOW) return answer()
-      if (run.status && run.status !== 'completed') {
+      if (run.status && run.status !== 'completed' && !(await deployFinished(run))) {
         if (nowMs - created > STUCK_AFTER) {
           return unknown(
             `D2 run ${run.id} has been ${run.status} for over ${STUCK_AFTER / MIN / 60} h: it could confirm a deploy at any time`,
@@ -469,7 +489,8 @@ export function deploymentRecord(evidence) {
 export const GH_MAX_BUFFER = 64 * 1024 * 1024
 const STDERR_TAIL = 600
 // What a D2 history scan reads of a run (lastDeployed): projected by gh, so a page stays a few KB.
-const RUN_FIELDS = '{workflow_runs: [.workflow_runs[] | {id, status, conclusion, created_at, updated_at, head_branch}]}'
+const RUN_FIELDS =
+  '{workflow_runs: [.workflow_runs[] | {id, status, conclusion, created_at, updated_at, head_branch, run_attempt}]}'
 export const redact = (text) =>
   String(text ?? '')
     .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/g, '[redacted]')
@@ -500,20 +521,46 @@ const gh = (args, input) => {
 const api = (repo, route, extra = []) => JSON.parse(gh(['api', `repos/${repo}/${route}`, ...extra]))
 
 // deploy-evidence.json of one D2 run, or null when the run has no such artifact.
-function evidenceOf(repo, id) {
+function evidenceOf(repo, id, name = 'deploy-evidence') {
   const dir = mkdtempSync(path.join(tmpdir(), 'cd-watch-'))
   try {
-    const args = ['run', 'download', String(id), '--repo', repo, '--name', 'deploy-evidence', '--dir', dir]
+    const args = ['run', 'download', String(id), '--repo', repo, '--name', name, '--dir', dir]
     const r = runGh(args)
     if (r.error || r.status !== 0) {
       if (!r.error && r.status !== null && /no artifact|not found|expired|no valid artifacts/i.test(r.stderr))
         return null
       throw new Error(ghFailure(args, r))
     }
-    return JSON.parse(readFileSync(path.join(dir, 'deploy-evidence.json'), 'utf8'))
+    return JSON.parse(readFileSync(path.join(dir, `${name}.json`), 'utf8'))
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+}
+
+export function liveObservationError(observation, now) {
+  if (!observation || observation.schema !== 1) return 'no C00 observation'
+  const observedAt = Date.parse(observation.observed_at)
+  if (!(now >= observedAt && now - observedAt <= MAX_LIVE_AGE)) return 'C00 observation is stale or has an invalid time'
+  return null
+}
+
+function newestLiveObservation(repo, branch, now) {
+  const since = new Date(now - MAX_LIVE_AGE).toISOString()
+  const runs = api(
+    repo,
+    `actions/workflows/cd-deploy.yml/runs?branch=${assertBranch(branch)}&created=>=${since}&per_page=100`,
+  )
+  if (runs.total_count > runs.workflow_runs.length) throw new Error('C00 observation run list exceeds one page')
+  let newest = null
+  for (const run of runs.workflow_runs) {
+    const candidate = evidenceOf(repo, run.id, 'c00-live-observation')
+    if (candidate === null) continue
+    if (candidate.run_id !== run.id || !Number.isFinite(Date.parse(candidate.observed_at))) {
+      throw new Error(`invalid C00 observation from D2 run ${run.id}`)
+    }
+    if (newest === null || Date.parse(candidate.observed_at) > Date.parse(newest.observed_at)) newest = candidate
+  }
+  return newest
 }
 
 // True when the run has `deploy` jobs and EVERY attempt's `deploy` job was skipped. A deploy may confirm in one attempt,
@@ -569,6 +616,11 @@ const deployedSha = (repo) =>
     listRuns: async (page) => d2Runs(repo, page),
     read: async (id) => evidenceOf(repo, id),
     deploySkipped: async (id) => deployJobSkipped(repo, id),
+    deployFinished: async (run) => {
+      if (run.status !== 'in_progress' || !Number.isSafeInteger(run.run_attempt)) return false
+      const result = api(repo, `actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`)
+      return result.total_count <= result.jobs?.length && onlyLiveObservationPending(result.jobs)
+    },
   })
 
 // The picked candidate with the time its D1 run was created (FP-05), or null.
@@ -767,13 +819,7 @@ async function cli(argv, env) {
       }),
     )
   }
-  if (command === 'live') {
-    summarize(env, states, 'CD live revision')
-    if (!trainOn && env.CD_RECORD_LIVE !== 'true') {
-      console.log('cd-watch live: DOOP_DEPLOY_TRAIN is not on: nothing is due')
-      summarize(env, ['result: ok: nothing is due'])
-      return
-    }
+  if (command === 'observe-live') {
     let body = null
     try {
       const response = await fetch(`https://${c00Host(env)}/healthz`, { signal: AbortSignal.timeout(15_000) })
@@ -782,20 +828,41 @@ async function cli(argv, env) {
     } catch (err) {
       console.log(`/healthz could not be read: ${err.message}`)
     }
-    const observedMs = Date.now()
+    const observation = liveEvidence({
+      body,
+      observedMs: Date.now(),
+      runId: env.GITHUB_RUN_ID,
+      runAttempt: env.GITHUB_RUN_ATTEMPT,
+    })
+    writeFileSync('c00-live-observation.json', JSON.stringify(observation))
+    console.log(`C00 observation: ok=${observation.ok} revision=${observation.revision}`)
+    return
+  }
+  if (command === 'live') {
+    summarize(env, states, 'CD live revision')
+    const observation = newestLiveObservation(repo, env.DOOP_DEPLOY_BRANCH, Date.now())
+    const invalid = liveObservationError(observation, Date.now())
     if (env.LIVE_EVIDENCE_OUT) {
-      // Evidence the freshness watcher binds to a quiet slot (quietSlotProof). The full revision as C00 served it.
-      const evidence = liveEvidence({
-        body,
-        observedMs,
-        runId: env.GITHUB_RUN_ID,
-        runAttempt: env.GITHUB_RUN_ATTEMPT,
-      })
+      // Preserve when C00 actually served the revision; record-live binds the verdict to this watcher attempt.
+      const evidence = {
+        schema: 1,
+        revision: observation?.revision ?? null,
+        ok: !invalid && observation.ok === true,
+        observed_at: observation?.observed_at ?? null,
+        run_id: Number(env.GITHUB_RUN_ID),
+        run_attempt: Number(env.GITHUB_RUN_ATTEMPT),
+      }
       writeFileSync(env.LIVE_EVIDENCE_OUT, `${JSON.stringify(evidence, null, 2)}\n`)
     }
-    if (!trainOn) return
-    const deployed = await deployedSha(repo)
-    const out = await liveVerdict({ body, deployed, isAncestor: gitIsAncestor })
+    if (invalid) throw new Error(invalid)
+    console.log(`D2 run ${observation.run_id} observed C00: ok=${observation.ok} revision=${observation.revision}`)
+    const deployed = trainOn ? await deployedSha(repo) : { state: 'none' }
+    const out = await liveVerdict({
+      body: observation,
+      deployed,
+      isAncestor: gitIsAncestor,
+      observedAt: Date.parse(observation.observed_at),
+    })
     console.log(`cd-watch live: ${out.ok ? 'ok' : 'fail'}: ${out.reason}`)
     const loud = alarms.on || deployed.state === 'unknown'
     summarize(env, [

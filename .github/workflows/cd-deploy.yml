@@ -740,3 +740,37 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: node scripts/cd-watch.mjs record deploy-evidence.json
+
+  # An observation is independent of the deploy result. Nothing depends on this job.
+  observe-live:
+    needs: evidence
+    if: >-
+      ${{ !cancelled() && github.repository == 'cheese-work/doop' && inputs.mode != 'lift' &&
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          (github.event_name != 'workflow_run' ||
+           (github.event.workflow_run.event == 'push' &&
+            github.event.workflow_run.head_repository.full_name == github.repository &&
+            github.event.workflow_run.head_branch == github.event.repository.default_branch)) }}
+    runs-on: [self-hosted, cheese-c00-deploy]
+    timeout-minutes: 3
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Read C00 health
+        env:
+          DOOP_C00_HOST: ${{ vars.DOOP_C00_HOST }}
+        run: node scripts/cd-watch.mjs observe-live
+      - uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+        with:
+          name: c00-live-observation
+          path: c00-live-observation.json
+          overwrite: true
+          if-no-files-found: error

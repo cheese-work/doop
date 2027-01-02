@@ -18,6 +18,11 @@ const code = (f: string) =>
 const workflows = readdirSync(dir).filter((f) => /\.ya?ml$/.test(f))
 
 describe('the C00 runner label stays inside the runner group allow-list', () => {
+  it('no workflow names an X99 runner label', () => {
+    const x99Label = /\b(?:cheese-x99(?:-gate|-browser|-homedisk)?|cd-gate|cooper-sandbox-publish)\b/i
+    expect(workflows.filter((f) => x99Label.test(code(f)))).toEqual([])
+  })
+
   it('no workflow outside the allow-list asks for cheese-c00-deploy', () => {
     const offenders = workflows.filter((f) => !ALLOWED.includes(f) && code(f).includes('cheese-c00-deploy'))
     expect(offenders).toEqual([])
