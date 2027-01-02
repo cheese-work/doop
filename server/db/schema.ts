@@ -1478,3 +1478,34 @@ export const instanceSettings = pgTable('instance_settings', {
   updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
   updatedBy: text('updated_by'),
 })
+
+export const figmaJobs = pgTable(
+  'figma_jobs',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    canvasId: text('canvas_id')
+      .notNull()
+      .references(() => canvases.id, { onDelete: 'cascade' }),
+    input: jsonb('input').notNull().$type<import('../figmaImport.ts').FigmaJobInput>(),
+    manifest: jsonb('manifest').$type<import('../figmaImport.ts').FigmaManifest>(),
+    frames: jsonb('frames').notNull().$type<import('../../shared/figmaJobs.ts').FigmaFrameResult[]>().default([]),
+    state: text('state')
+      .notNull()
+      .$type<import('../../shared/figmaJobs.ts').FigmaJobResult['state']>()
+      .default('queued'),
+    attempts: integer('attempts').notNull().default(0),
+    updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+    retryAt: bigint('retry_at', { mode: 'number' }),
+    error: text('error'),
+    recovery: text('recovery').$type<import('../../shared/figmaJobs.ts').FigmaJobResult['recovery']>(),
+    lease: text('lease'),
+    leaseUntil: bigint('lease_until', { mode: 'number' }),
+  },
+  (table) => [
+    index('figma_jobs_owner_canvas').on(table.userId, table.canvasId, table.updatedAt),
+    uniqueIndex('figma_jobs_worker')
+      .on(sql`(${table.lease} IS NOT NULL)`)
+      .where(sql`${table.lease} IS NOT NULL`),
+  ],
+)

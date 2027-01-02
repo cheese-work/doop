@@ -1,15 +1,19 @@
 import { and, eq } from 'drizzle-orm'
 import express from 'express'
+import { createHash } from 'node:crypto'
 import { nanoid } from 'nanoid'
 import { z } from 'zod'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
-import { defaultPageId, pageFrames } from '../shared/pages.ts'
+import { canvasPages, defaultPageId, pageFrames } from '../shared/pages.ts'
 import type { Actor, Canvas } from '../shared/types.ts'
-import { resolveActor } from './actions.ts'
+import { resolveActor, setCanvasPages } from './actions.ts'
 import { createAsset, fetchRemote, sniffMime } from './assets.ts'
 import { runImportWrite } from './canvasWrites.ts'
 import { importedPageSource } from './importer.ts'
-import { checkpoint, transaction } from './journal.ts'
+import { canEditCanvas } from './access.ts'
+import { saveFrameNow } from './db/persist.ts'
+import { enqueueFigma, readFigmaJob, runFigmaJobStep, type FigmaJob } from './figmaJobs.ts'
+import type { FigmaFrameResult } from '../shared/figmaJobs.ts'
 import { store } from './store.ts'
 import { db } from './db/index.ts'
 import { integrations } from './db/schema.ts'
@@ -51,9 +55,10 @@ async function get<T>(path: string, token: string): Promise<T> {
     throw new FigmaError(
       seconds ? `Figma rate limit. Retry in ${seconds} seconds.` : 'Figma rate limit. Try later.',
       429,
-      { retryAfter: seconds },
+      { retryAfter: retry ?? undefined },
     )
   }
+  if (response.status >= 500) throw new FigmaError('Figma is temporarily unavailable.', 502)
   if (!response.ok) throw new FigmaError('Figma could not open this file. Check the link and file permissions.', 422)
   return response.json() as Promise<T>
 }
@@ -77,10 +82,6 @@ async function connect(userId: string, token: string) {
 const containers = new Set(['DOCUMENT', 'CANVAS', 'SECTION'])
 const frames = new Set(['FRAME', 'INSTANCE', 'COMPONENT', 'COMPONENT_SET'])
 const visible = (node: Layer) => node.visible !== false
-
-function collect(nodes: Layer[]): Layer[] {
-  return nodes.filter(visible).flatMap((node) => (containers.has(node.type) ? collect(node.children ?? []) : [node]))
-}
 
 const figmaNodeId = /^\d{1,15}:\d{1,15}$/
 function figmaLink(raw: string) {
@@ -305,12 +306,17 @@ function render(layer: Layer, images: Map<string, string>, parent?: Layer): stri
   }
   return `<div ${DOOP_ATTR.name}="${escape(layer.name)}" style="${escape(css.join(';'))}">${content}</div>`
 }
-const maxFrames = 25
 const inputs = {
   url: z.string().max(2048),
-  frame_ids: z.array(z.string().regex(figmaNodeId)).min(1).max(maxFrames).optional(),
+  frame_ids: z.array(z.string().regex(figmaNodeId)).min(1).optional(),
 }
 const browserInput = z.object({ ...inputs, pageId: z.string().optional() })
+export type FigmaJobInput = z.infer<typeof browserInput> & { actor: Pick<Actor, 'kind' | 'name'> }
+export type FigmaManifest = {
+  version?: string
+  pages: { id: string; name: string }[]
+  items: { pageId: string; layer: Layer }[]
+}
 const imageHosts = new Set([
   'figma-alpha-api.s3.us-west-2.amazonaws.com',
   'figma-alpha.s3.us-west-2.amazonaws.com',
@@ -318,46 +324,76 @@ const imageHosts = new Set([
   's3-alpha.figma.com',
 ])
 
-async function importFrames(input: z.infer<typeof browserInput>, canvas: Canvas, userId: string, actor: Actor) {
-  const { key, node } = figmaLink(input.url)
-  checkpoint()
-  const read = await figmaReader(userId)
-  const ids = [...new Set(input.frame_ids ?? (node ? [node] : []))]
-  const pageId = input.pageId ?? defaultPageId(canvas)
-  const roots = ids.length
-    ? Object.values(
-        (
-          await read<{ nodes: Record<string, { document: Layer } | null> }>(
-            `files/${key}/nodes?ids=${ids.join(',')}&geometry=paths`,
-          )
-        ).nodes,
-      ).flatMap((entry) => (entry ? [entry.document] : []))
-    : [(await read<{ document: Layer }>(`files/${key}`)).document]
-  const chosen = [
-    ...new Map(
-      collect(roots)
-        .filter((layer) => frames.has(layer.type))
-        .map((layer) => [layer.id, layer]),
-    ).values(),
-  ]
-  if (!ids.length) return { frames: chosen.map(({ id, name }) => ({ id, name })) }
-  if (roots.length !== ids.length) throw new FigmaError('Check the link and selected Figma frames.', 404)
-  const loaded = await store.loadPages(canvas.id, [pageId])
-  if (!loaded) throw new FigmaError('Canvas is unavailable.', 404)
-  const sourceUrl = (id: string) => `https://www.figma.com/design/${key}?node-id=${id}`
-  const exists = (layer: Layer) =>
-    pageFrames(loaded, pageId).some((frame) => importedPageSource(frame.html) === sourceUrl(layer.id))
-  const pending = chosen.filter((layer) => !exists(layer))
-  if (chosen.length > maxFrames)
-    return { frames: pending.map(({ id, name }) => ({ id, name })), skipped: chosen.length - pending.length }
+async function discover(job: FigmaJob, canvas: Canvas, read: Awaited<ReturnType<typeof figmaReader>>) {
+  const { key, node } = figmaLink(job.input.url)
+  const ids = new Set(job.input.frame_ids ?? (node ? [node] : []))
+  const { document, version } = await read<{ document: Layer; version?: string }>(`files/${key}?geometry=paths`)
+  const pages: FigmaManifest['pages'] = []
+  const items: FigmaManifest['items'] = []
+  const found = new Set<string>()
+  const visit = (layer: Layer, pageId: string, selected: boolean) => {
+    if (!visible(layer)) return
+    if (ids.has(layer.id)) {
+      selected = true
+      found.add(layer.id)
+    }
+    if (selected && frames.has(layer.type)) {
+      items.push({ layer, pageId })
+      if (!ids.size) return
+      selected = false
+    }
+    if (!selected || containers.has(layer.type))
+      for (const child of layer.children ?? []) visit(child, pageId, selected)
+  }
+  for (const page of document.children ?? []) {
+    const pageId = ids.size
+      ? (job.input.pageId ?? defaultPageId(canvas))
+      : createHash('sha256')
+          .update(JSON.stringify([canvas.id, key, page.id]))
+          .digest('hex')
+          .slice(0, 20)
+    if (!ids.size) pages.push({ id: pageId, name: page.name.slice(0, 100) })
+    visit(page, pageId, !ids.size || ids.has(document.id))
+  }
+  if (found.size !== ids.size && !ids.has(document.id))
+    throw new FigmaError('Check the link and selected Figma frames.', 404)
+  return { version, pages, items }
+}
+
+function writable(job: FigmaJob) {
+  const canvas = store.getCanvas(job.canvasId)
+  if (!canvas || !canEditCanvas(job.userId, canvas))
+    throw new FigmaError('Canvas edit access is required.', 403, { recovery: 'access_denied' })
+  return canvas
+}
+
+function retryTime(header?: string) {
+  const delay = Number(header)
+  if (header && Number.isFinite(delay) && delay >= 0) return Date.now() + delay * 1000
+  const date = Date.parse(header ?? '')
+  return Number.isFinite(date) ? Math.max(Date.now(), date) : Date.now() + 60_000
+}
+
+async function copyFallbacks(
+  job: FigmaJob,
+  canvas: Canvas,
+  actor: Actor,
+  layer: Layer,
+  key: string,
+  version: string | undefined,
+  read: Awaited<ReturnType<typeof figmaReader>>,
+  renew: () => Promise<void>,
+) {
   const fallbacks = (layers: Layer[]): Layer[] =>
     layers.filter(visible).flatMap((layer) => (needsImage(layer) ? [layer] : fallbacks(layer.children ?? [])))
-  const raster = [...new Map(fallbacks(pending).map((layer) => [layer.id, layer])).values()]
+  const raster = [...new Map(fallbacks([layer]).map((layer) => [layer.id, layer])).values()]
   const images = new Map<string, string>()
   for (let offset = 0; offset < raster.length; offset += 100) {
     const batch = raster.slice(offset, offset + 100)
+    await renew()
+    const versionQuery = version ? `&version=${encodeURIComponent(version)}` : ''
     const result = await read<{ images: Record<string, string | null> }>(
-      `images/${key}?format=png&ids=${encodeURIComponent(batch.map(({ id }) => id).join(','))}`,
+      `images/${key}?format=png&ids=${encodeURIComponent(batch.map(({ id }) => id).join(','))}${versionQuery}`,
     )
     for (const { id, name } of batch) {
       const image = URL.parse(result.images[id] ?? '')
@@ -370,30 +406,100 @@ async function importFrames(input: z.infer<typeof browserInput>, canvas: Canvas,
         image.port
       )
         throw new FigmaError(`Figma did not render “${name}”.`, 422)
+      await renew()
       const bytes = await fetchRemote(image.href, undefined, { followRedirects: false })
       if (sniffMime(bytes) !== 'image/png') throw new FigmaError(`Figma did not return a PNG for “${name}”.`, 422)
-      const saved = await createAsset(bytes, { canvasId: canvas.id, ownerId: userId, uploadedBy: actor.name })
+      writable(job)
+      const saved = await createAsset(bytes, { canvasId: canvas.id, ownerId: job.userId, uploadedBy: actor.name })
       images.set(id, `/a/${saved.id}.${saved.ext}`)
-      checkpoint()
     }
   }
-  const imported = []
-  await store.loadPages(canvas.id, [pageId])
-  for (const layer of pending) {
-    if (exists(layer)) continue
-    const html = `<!doctype html><html><head><meta name="doop-import-source" content="${encodeURIComponent(sourceUrl(layer.id))}"><style>body{margin:0}</style></head><body>${render(layer, images)}</body></html>`
-    const { width, height } = layer.absoluteBoundingBox ?? {}
-    const frame = await runImportWrite('Figma import', canvas.id, {
-      type: 'create-frame',
-      origin: { kind: 'new' },
-      actor,
-      userId,
-      input: { name: layer.name.slice(0, 80), pageId, width, height, html },
-    })
-    if (!frame) throw new Error('Canvas is unavailable.')
-    imported.push({ id: frame.id, name: frame.name, figma_id: layer.id })
-  }
-  return { imported, skipped: chosen.length - imported.length, fallbacks: raster.map(({ id, name }) => ({ id, name })) }
+  return { images, raster }
+}
+
+export function advanceFigmaJobs() {
+  return runFigmaJobStep(async (job, renew) => {
+    let current: FigmaManifest['items'][number] | undefined
+    try {
+      const canvas = writable(job)
+      const read = await figmaReader(job.userId)
+      if (!job.manifest) return { manifest: await discover(job, canvas, read) }
+      const { items, pages, version } = job.manifest
+      const actor = resolveActor(job.input.actor)
+      const existing = canvasPages(canvas)
+      const additions = pages.filter((page) => !existing.some(({ id }) => id === page.id))
+      if (additions.length) {
+        await renew()
+        setCanvasPages(canvas.id, [...canvasPages(writable(job)), ...additions], actor)
+      }
+      const complete = new Set(job.frames.map(({ figmaId }) => figmaId))
+      current = items.find(({ layer }) => !complete.has(layer.id))
+      if (!current) return { state: 'done' }
+      const { layer, pageId } = current
+      const { key } = figmaLink(job.input.url)
+      const source = `https://www.figma.com/design/${key}?node-id=${layer.id}`
+      const loaded = await store.loadPages(canvas.id, [pageId])
+      const prior = loaded && pageFrames(loaded, pageId).find((frame) => importedPageSource(frame.html) === source)
+      if (prior) {
+        await renew()
+        writable(job)
+        await saveFrameNow(prior)
+        return {
+          frames: [...job.frames, { figmaId: layer.id, name: layer.name, frameId: prior.id, state: 'existing' }],
+        }
+      }
+      const { images, raster } = await copyFallbacks(job, canvas, actor, layer, key, version, read, renew)
+      const html = `<!doctype html><html><head><meta name="doop-import-source" content="${encodeURIComponent(source)}"><style>body{margin:0}</style></head><body>${render(layer, images)}</body></html>`
+      const { x, y, width, height } = layer.absoluteBoundingBox ?? {}
+      await renew()
+      writable(job)
+      const frame = await runImportWrite('Figma import', canvas.id, {
+        type: 'create-frame',
+        origin: { kind: 'new' },
+        actor,
+        userId: job.userId,
+        input: { name: layer.name.slice(0, 80), pageId, x, y, width, height, html },
+      })
+      if (!frame) throw new FigmaError('The destination page is unavailable.', 404)
+      await saveFrameNow(frame)
+      const result: FigmaFrameResult = {
+        figmaId: layer.id,
+        name: layer.name,
+        frameId: frame.id,
+        state: 'imported',
+        fallbacks: raster.map(({ name }) => name),
+      }
+      return { frames: [...job.frames, result] }
+    } catch (error) {
+      if (error instanceof FigmaError && error.status === 429)
+        return { state: 'waiting', retryAt: retryTime(error.retryAfter), attempts: job.attempts, error: error.message }
+      if (!(error instanceof FigmaError) || error.status >= 500) {
+        if (job.attempts < 5)
+          return {
+            state: 'waiting',
+            retryAt: Date.now() + 2000 * 2 ** job.attempts,
+            attempts: job.attempts + 1,
+            error: message(error),
+          }
+      }
+      const recovery = error instanceof FigmaError ? error.recovery : undefined
+      if (!current || recovery) return { state: 'paused', error: message(error), recovery }
+      const result: FigmaFrameResult = {
+        figmaId: current.layer.id,
+        name: current.layer.name,
+        state: 'failed',
+        error: message(error),
+      }
+      return { frames: [...job.frames, result] }
+    }
+  })
+}
+
+async function enqueue(input: z.infer<typeof browserInput>, canvas: Canvas, userId: string, actor: Actor) {
+  const { key, node } = figmaLink(input.url)
+  const url = `https://www.figma.com/design/${key}${node ? `?node-id=${node}` : ''}`
+  await figmaReader(userId)
+  return enqueueFigma(userId, canvas.id, { ...input, url, actor: { kind: actor.kind, name: actor.name } })
 }
 
 const message = (error: unknown) =>
@@ -408,6 +514,18 @@ function replyError(res: express.Response, error: unknown) {
 export const figmaExtension: ServerExtension = {
   id: 'figma',
   connectionStatus,
+  startWorker: () => {
+    async function tick() {
+      let worked = false
+      try {
+        worked = await advanceFigmaJobs()
+      } catch {
+        console.error('[figma] Could not checkpoint the import job.')
+      }
+      setTimeout(tick, worked ? 0 : 1000).unref()
+    }
+    void tick()
+  },
   connectRouter: ({ respondWithStatus }) => {
     const router = express.Router()
     router.post('/token', async (req, res) => {
@@ -432,6 +550,19 @@ export const figmaExtension: ServerExtension = {
   },
   canvasRouter: ({ requireCanvas, takeImportSlot, undoRequest }) => {
     const router = express.Router({ mergeParams: true })
+    const jobRoute: express.RequestHandler<{ id: string }> = async (req, res) => {
+      if (!req.user) return res.sendStatus(401)
+      if (!requireCanvas(req, res, req.params.id, 'edit')) return
+      const id = typeof req.query.id === 'string' ? req.query.id : undefined
+      const retry = req.method === 'POST'
+      if (retry && !id) return res.sendStatus(400)
+      try {
+        res.json(await readFigmaJob(req.user.id, req.params.id, id, retry))
+      } catch (error) {
+        return replyError(res, error)
+      }
+    }
+    router.route('/jobs').get(jobRoute).post(jobRoute)
     router.post<{ id: string }>('/', async (req, res) => {
       if (!req.user) return res.status(401).json({ error: 'Sign in to import from Figma.' })
       const canvas = requireCanvas(req, res, req.params.id, 'edit')
@@ -441,7 +572,7 @@ export const figmaExtension: ServerExtension = {
       if (!takeImportSlot(req.user.id)) return res.status(429).json({ error: 'Import rate limit. Wait a minute.' })
       try {
         const actor = resolveActor({ name: req.user.name, kind: 'user' })
-        res.json(await importFrames(input.data, canvas, req.user.id, actor))
+        res.status(202).json(await enqueue(input.data, canvas, req.user.id, actor))
       } catch (error) {
         undoRequest(res)
         return replyError(res, error)
@@ -456,17 +587,28 @@ export const figmaExtension: ServerExtension = {
         title: 'Import Figma frames',
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
         description:
-          'Import editable frames from a Figma Design link. A whole-file link or a page with more than 25 frames lists the frames. Choose up to 25 frame_ids to import. Connect Figma in Integrations first.',
-        inputSchema: { ...inputs, canvas_id: z.string(), agent_name: helpers.agentName },
+          'Start an editable Figma import from a frame, section, page or file link. Read progress and the receipt using job_id. Set retry with job_id to retry failed frames.',
+        inputSchema: {
+          ...inputs,
+          url: inputs.url.optional(),
+          canvas_id: z.string(),
+          agent_name: helpers.agentName,
+          job_id: z.string().optional(),
+          retry: z.boolean().optional(),
+        },
       },
-      async ({ canvas_id, agent_name, ...input }) => {
+      async ({ canvas_id, agent_name, job_id, retry, url, ...input }) => {
         const canvas = helpers.canvasFor(canvas_id, 'edit')
         if (!canvas) return helpers.noCanvas(canvas_id)
         if (!ownerId) return helpers.err('Sign in to import from Figma.')
-        if (!helpers.takeImportSlot(ownerId)) return helpers.err('Import rate limit. Wait a minute.')
         try {
-          const actor = helpers.actorFrom(agent_name)
-          return helpers.text(await transaction(() => importFrames(input, canvas, ownerId, actor)))
+          if (job_id) {
+            const job = await readFigmaJob(ownerId, canvas_id, job_id, retry)
+            return job ? helpers.text(job) : helpers.err('Figma job not found.')
+          }
+          if (!url) return helpers.err('Provide a Figma URL or job ID.')
+          if (!helpers.takeImportSlot(ownerId)) return helpers.err('Import rate limit. Wait a minute.')
+          return helpers.text(await enqueue({ ...input, url }, canvas, ownerId, helpers.actorFrom(agent_name)))
         } catch (error) {
           return helpers.err(message(error))
         }

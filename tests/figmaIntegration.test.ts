@@ -1,3 +1,4 @@
+import type { FigmaJobResult } from '../shared/figmaJobs.ts'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { buildMcpServer } from '../server/mcp.ts'
@@ -12,7 +13,7 @@ import { sql } from 'drizzle-orm'
 import type { drizzle } from 'drizzle-orm/pglite'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { db } from '../server/db/index.ts'
-import { figmaExtension } from '../server/figmaImport.ts'
+import { advanceFigmaJobs, figmaExtension } from '../server/figmaImport.ts'
 import { integrationsRouter } from '../server/integrations.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 import type { Canvas } from '../shared/types.ts'
@@ -85,6 +86,7 @@ beforeAll(async () => {
 afterEach(async () => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+  await db.execute(sql`DELETE FROM figma_jobs`)
   await db.execute(sql`DELETE FROM integrations WHERE provider = 'figma'`)
 })
 
@@ -97,44 +99,65 @@ function request(path: string, user = owner, body?: unknown) {
 }
 const list = (userId = owner) => request(`/api/canvases/${canvas.id}/figma`, userId, { url: link })
 
+const route = () => `/api/canvases/${canvas.id}/figma`
+const documentFixture = (frame: object, status = 200) =>
+  Response.json(
+    {
+      document: { ...sample.document, children: [{ ...sample.document.children[0], children: [frame] }] },
+    },
+    { status, headers: { 'Retry-After': '64' } },
+  )
+
+async function readJob(id: string, userId = owner) {
+  return (await (await request(`${route()}/jobs?id=${id}`, userId)).json()) as FigmaJobResult
+}
+
+async function drain(job: FigmaJobResult) {
+  for (let step = 0; step < 100 && (await advanceFigmaJobs()); step++) {
+    /* drain runnable work */
+  }
+  return readJob(job.id)
+}
+
+async function finish(response: Response) {
+  expect(response.status).toBe(202)
+  return drain(await response.json())
+}
+
 function provider(status = 200, tokenStatus = 200) {
   const fetchMock = vi.fn(async (url: string) => {
     if (url === api + 'me') return Response.json({ id: 'fixture-owner' }, { status: tokenStatus })
-    if (url === api + 'files/NeutralFixture') return Response.json(sample, { status, headers: { 'Retry-After': '64' } })
-    if (url === api + 'files/NeutralFixture/nodes?ids=1:2&geometry=paths')
-      return Response.json({
-        nodes: {
-          '1:2': {
-            document: {
-              id: '1:2',
-              name: 'Example screen',
-              type: 'FRAME',
-              layoutMode: 'VERTICAL',
-              absoluteBoundingBox: { x: 0, y: 0, width: 320, height: 480 },
-              children: [
-                {
-                  id: '1:4',
-                  name: 'Label',
-                  type: 'TEXT',
-                  characters: 'Editable & safe',
-                  style: { italic: true, textAlignHorizontal: 'CENTER' },
-                  opacity: 0.5,
-                  fills: [{ type: 'SOLID', color: { r: 0, g: 0, b: 0, a: 0.5 }, opacity: 0.2 }],
-                  absoluteBoundingBox: { x: 0, y: 0, width: 200, height: 24 },
-                },
-                {
-                  id: '1:5',
-                  name: 'Icon',
-                  type: 'VECTOR',
-                  fills: [{ type: 'SOLID', color: { r: 0, g: 0, b: 0 } }],
-                  fillGeometry: [{ path: 'M0 0H20V20Z' }],
-                  absoluteBoundingBox: { x: 0, y: 24, width: 20, height: 20 },
-                },
-              ],
+    if (url === api + 'files/NeutralFixture?geometry=paths')
+      return documentFixture(
+        {
+          id: '1:2',
+          name: 'Example screen',
+          type: 'FRAME',
+          layoutMode: 'VERTICAL',
+          absoluteBoundingBox: { x: 0, y: 0, width: 320, height: 480 },
+          children: [
+            {
+              id: '1:4',
+              name: 'Label',
+              type: 'TEXT',
+              characters: 'Editable & safe',
+              style: { italic: true, textAlignHorizontal: 'CENTER' },
+              opacity: 0.5,
+              fills: [{ type: 'SOLID', color: { r: 0, g: 0, b: 0, a: 0.5 }, opacity: 0.2 }],
+              absoluteBoundingBox: { x: 0, y: 0, width: 200, height: 24 },
             },
-          },
+            {
+              id: '1:5',
+              name: 'Icon',
+              type: 'VECTOR',
+              fills: [{ type: 'SOLID', color: { r: 0, g: 0, b: 0 } }],
+              fillGeometry: [{ path: 'M0 0H20V20Z' }],
+              absoluteBoundingBox: { x: 0, y: 24, width: 20, height: 20 },
+            },
+          ],
         },
-      })
+        status,
+      )
     throw new Error('Unexpected provider request')
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -164,8 +187,7 @@ describe('Figma connection and frame browser', () => {
     expect((await list(collaborator)).status).toBe(409)
     expect(fetchMock.mock.calls).toEqual([[api + 'me', expect.objectContaining({ redirect: 'error' })]])
     const listed = await list()
-    expect(listed.status).toBe(200)
-    expect(await listed.json()).toEqual({ frames: [{ id: '1:2', name: 'Example screen' }] })
+    expect(await finish(listed)).toMatchObject({ total: 1, state: 'done' })
   })
 
   it('reports provider refusal when the stored token has no known expiry', async () => {
@@ -173,8 +195,7 @@ describe('Figma connection and frame browser', () => {
     await connect()
     provider(403, 403)
     const denied = await list()
-    expect(denied.status).toBe(403)
-    expect(await denied.json()).toMatchObject({ recovery: 'reconnect' })
+    expect(await finish(denied)).toMatchObject({ state: 'paused', recovery: 'reconnect' })
     const result = await request('/api/integrations')
     expect(await result.json()).toMatchObject({ figma: { connected: true, refused: true } })
   })
@@ -214,8 +235,12 @@ describe('Figma connection and frame browser', () => {
         arguments: { canvas_id: canvas.id, agent_name: 'Fixture agent', url: link, frame_ids: ['1:2'] },
       })
       expect(result.isError).toBeFalsy()
+      const content = result.content as { text: string }[]
+      const job = await drain(JSON.parse(content[0]!.text))
+      expect(job).toMatchObject({ total: 1, state: 'done' })
+      expect(await readJob(job.id, collaborator)).toBeNull()
       const rows = await store.load(canvas.id)
-      const example = rows?.frames.find((frame) => frame.name === 'Example screen')
+      const example = rows?.frames.find((frame) => frame.id === job.frames[0]?.frameId)
       expect(example?.html).toContain('display:flex')
       expect(example?.html).toContain('Editable &amp; safe')
       expect(example?.html).toContain('color:rgb(0 0 0 / 0.1)')
@@ -224,9 +249,10 @@ describe('Figma connection and frame browser', () => {
       expect(example?.html).toContain('<svg')
       expect(example?.html).toContain('d="M0 0H20V20Z" fill="rgb(0 0 0 / 1)"')
       const retried = await request(`/api/canvases/${canvas.id}/figma`, owner, { url: link + '?node-id=1-2' })
-      expect(retried.status).toBe(200)
-      expect(await retried.json()).toMatchObject({ imported: [], skipped: 1 })
-      expect(rows?.frames).toHaveLength(1)
+      const receipt = await finish(retried)
+      expect(receipt.frames[0]).toMatchObject({ state: 'existing', frameId: example?.id })
+      const duplicate = await finish(await request(route(), owner, { url: link + '?node-id=1-2' }))
+      expect(duplicate.frames[0]).toMatchObject({ state: 'existing', frameId: receipt.frames[0]?.frameId })
     } finally {
       await client.close()
     }
@@ -246,58 +272,52 @@ describe('Figma connection and frame browser', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
-        if (url.startsWith(api + 'files/NeutralFixture/nodes?ids=1:6')) {
-          return Response.json({
-            nodes: {
-              '1:6': {
-                document: {
-                  id: '1:6',
-                  name: 'Composite',
-                  type: 'FRAME',
-                  layoutMode: 'VERTICAL',
-                  counterAxisAlignItems: 'CENTER',
-                  absoluteBoundingBox: { x: 0, y: 0, width: 320, height: 480 },
-                  children: [
-                    {
-                      id: '1:7',
-                      name: 'Photo layer',
-                      type: 'RECTANGLE',
-                      fills: [{ type: 'IMAGE' }],
-                      absoluteBoundingBox: { x: 10, y: 10, width: 32, height: 32 },
-                    },
-                    {
-                      id: '1:8',
-                      name: 'Styled button',
-                      type: 'FRAME',
-                      opacity: 0.5,
-                      rectangleCornerRadii: [8, 8, 0, 0],
-                      fills: [{ type: 'SOLID', color: { r: 1, g: 0, b: 0 }, opacity: 0.1 }],
-                      strokes: [{ type: 'SOLID', color: { r: 0, g: 0, b: 0 } }],
-                      effects: [{ type: 'DROP_SHADOW', visible: true }],
-                      absoluteBoundingBox: { x: 100, y: 50, width: 120, height: 48 },
-                      children: [
-                        {
-                          id: '1:9',
-                          name: 'Button label',
-                          type: 'TEXT',
-                          characters: 'Continue',
-                          style: { italic: true, textAlignHorizontal: 'CENTER' },
-                        },
-                      ],
-                    },
-                    {
-                      id: '1:10',
-                      name: 'Divider',
-                      type: 'LINE',
-                      absoluteBoundingBox: { x: 100, y: 100, width: 120, height: 0 },
-                      absoluteRenderBounds: { x: 100, y: 99, width: 120, height: 2 },
-                      strokes: [{ type: 'SOLID', color: { r: 0, g: 0, b: 0 } }],
-                      strokeGeometry: [{ path: 'M0 -1H120V1H0Z' }],
-                    },
-                  ],
-                },
+        if (url === api + 'files/NeutralFixture?geometry=paths') {
+          return documentFixture({
+            id: '1:6',
+            name: 'Composite',
+            type: 'FRAME',
+            layoutMode: 'VERTICAL',
+            counterAxisAlignItems: 'CENTER',
+            absoluteBoundingBox: { x: 0, y: 0, width: 320, height: 480 },
+            children: [
+              {
+                id: '1:7',
+                name: 'Photo layer',
+                type: 'RECTANGLE',
+                fills: [{ type: 'IMAGE' }],
+                absoluteBoundingBox: { x: 10, y: 10, width: 32, height: 32 },
               },
-            },
+              {
+                id: '1:8',
+                name: 'Styled button',
+                type: 'FRAME',
+                opacity: 0.5,
+                rectangleCornerRadii: [8, 8, 0, 0],
+                fills: [{ type: 'SOLID', color: { r: 1, g: 0, b: 0 }, opacity: 0.1 }],
+                strokes: [{ type: 'SOLID', color: { r: 0, g: 0, b: 0 } }],
+                effects: [{ type: 'DROP_SHADOW', visible: true }],
+                absoluteBoundingBox: { x: 100, y: 50, width: 120, height: 48 },
+                children: [
+                  {
+                    id: '1:9',
+                    name: 'Button label',
+                    type: 'TEXT',
+                    characters: 'Continue',
+                    style: { italic: true, textAlignHorizontal: 'CENTER' },
+                  },
+                ],
+              },
+              {
+                id: '1:10',
+                name: 'Divider',
+                type: 'LINE',
+                absoluteBoundingBox: { x: 100, y: 100, width: 120, height: 0 },
+                absoluteRenderBounds: { x: 100, y: 99, width: 120, height: 2 },
+                strokes: [{ type: 'SOLID', color: { r: 0, g: 0, b: 0 } }],
+                strokeGeometry: [{ path: 'M0 -1H120V1H0Z' }],
+              },
+            ],
           })
         }
         if (url.startsWith(api + 'images/NeutralFixture?')) {
@@ -309,18 +329,14 @@ describe('Figma connection and frame browser', () => {
     )
     const body = { url: link + '?node-id=1-6' }
     const route = `/api/canvases/${canvas.id}/figma`
-    expect((await request(route, owner, body)).status).toBe(422)
+    const failed = await finish(await request(route, owner, body))
+    expect(failed.frames[0]).toMatchObject({ state: 'failed' })
     expect(assetFetch).not.toHaveBeenCalled()
     upstreamAsset = imageUrl
-    const response = await request(route, owner, body)
-    expect(response.status).toBe(200)
-    const result = (await response.json()) as { imported: { id: string }[]; fallbacks: { id: string; name: string }[] }
-    expect(result.fallbacks).toEqual([
-      { id: '1:7', name: 'Photo layer' },
-      { id: '1:8', name: 'Styled button' },
-      { id: '1:10', name: 'Divider' },
-    ])
-    const html = store.getFrame(result.imported[0]!.id)?.html
+    const resumed = await (await request(`${route}/jobs?id=${failed.id}`, owner, {})).json()
+    const result = await drain(resumed)
+    expect(result.frames[0]?.fallbacks).toEqual(['Photo layer', 'Styled button', 'Divider'])
+    const html = store.getFrame(result.frames[0]?.frameId ?? '')?.html
     expect(html).toContain('align-items:center')
     expect(html).toMatch(/alt="Divider" style="[^"]*top:-1px;width:120px;height:2px/)
     const assetId = html?.match(/src="\/a\/([\w-]+)\.png"/)?.[1]
@@ -400,8 +416,7 @@ describe('Figma connection and frame browser', () => {
       .toBuffer()
     vi.spyOn(publicUrl, 'fetchPinnedPublicUrl').mockImplementation(async () => new Response(new Uint8Array(pixel)))
     vi.stubGlobal('fetch', async (url: string) => {
-      if (url === api + 'files/NeutralFixture/nodes?ids=2:1&geometry=paths')
-        return Response.json({ nodes: { '2:1': { document: frame } } })
+      if (url === api + 'files/NeutralFixture?geometry=paths') return documentFixture(frame)
       if (url.startsWith(api + 'images/NeutralFixture?')) {
         const ids = new URL(url).searchParams.get('ids')?.split(',') ?? []
         return Response.json({
@@ -411,17 +426,16 @@ describe('Figma connection and frame browser', () => {
       throw new Error('Unexpected provider request')
     })
     const response = await request(`/api/canvases/${canvas.id}/figma`, owner, { url: link + '?node-id=2-1' })
-    expect(response.status).toBe(200)
-    const result = (await response.json()) as { imported: { id: string }[]; fallbacks: { id: string; name: string }[] }
-    const html = store.getFrame(result.imported[0]!.id)?.html ?? ''
-    for (const { id, name, css } of cases) {
+    const result = (await finish(response)).frames[0]!
+    const html = store.getFrame(result.frameId ?? '')?.html ?? ''
+    for (const { name, css } of cases) {
       if (css) {
-        expect.soft(result.fallbacks, name).not.toContainEqual({ id, name })
+        expect.soft(result.fallbacks, name).not.toContain(name)
         expect
           .soft(html, name)
           .toMatch(new RegExp(`${DOOP_ATTR.name}="${name}" style="[^"]*${css}[^"]*">Editable sample</div>`))
       } else {
-        expect.soft(result.fallbacks, name).toContainEqual({ id, name })
+        expect.soft(result.fallbacks, name).toContain(name)
         expect.soft(html, name).toMatch(new RegExp(`<img src="/a/[^"]+[.]png" alt="${name}"`))
       }
     }
@@ -442,17 +456,58 @@ describe('Figma connection and frame browser', () => {
     provider(403)
     await connect()
     const result = await list()
-    expect(result.status).toBe(403)
-    expect(await result.json()).toMatchObject({ recovery: 'access_denied' })
+    expect(await finish(result)).toMatchObject({ state: 'paused', recovery: 'access_denied' })
     expect(await (await request('/api/integrations')).json()).toMatchObject({ figma: { refused: false } })
   })
 
-  it('preserves Retry-After on rate limiting', async () => {
+  it('accounts for all frames and reads a file once, including when it exceeds 25 frames', async () => {
+    provider()
+    await connect()
+    const page = { id: '7:1', name: 'Large page', type: 'CANVAS' }
+    const frames = Array.from({ length: 27 }, (_, index) => ({
+      id: `7:${index + 2}`,
+      name: `Frame ${index + 1}`,
+      type: 'FRAME',
+      absoluteBoundingBox: { x: index * 200, y: 0, width: 100, height: 100 },
+    }))
+    const fetchMock = vi.fn(async () =>
+      Response.json({
+        document: { ...sample.document, children: [{ ...page, children: frames }] },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const result = await finish(await list())
+    expect(result).toMatchObject({ state: 'done', total: 27 })
+    expect(result.frames.map(({ state }) => state)).toEqual(Array(27).fill('imported'))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('persists Retry-After and resumes an expired lease without a duplicate frame', async () => {
     provider(429)
     await connect()
-    const response = await list()
-    expect(response.status).toBe(429)
-    expect(response.headers.get('retry-after')).toBe('64')
-    expect(await response.json()).toEqual({ error: 'Figma rate limit. Retry in 64 seconds.' })
+    const enqueue = await list()
+    const job = await finish(enqueue)
+    expect(job).toMatchObject({ state: 'waiting' })
+    expect(job.retryAt).toBeGreaterThan(Date.now() + 60_000)
+    expect(await advanceFigmaJobs()).toBe(false)
+    provider(503)
+    await db.execute(sql`UPDATE figma_jobs SET retry_at = 0 WHERE id = ${job.id}`)
+    expect(await advanceFigmaJobs()).toBe(true)
+    expect(await readJob(job.id)).toMatchObject({ state: 'waiting', error: 'Figma is temporarily unavailable.' })
+    provider()
+    await db.execute(sql`UPDATE figma_jobs SET retry_at = 0 WHERE id = ${job.id}`)
+    expect(await advanceFigmaJobs()).toBe(true)
+    expect(await advanceFigmaJobs()).toBe(true)
+    const first = await readJob(job.id)
+    expect(first.frames[0]?.frameId).toBeTruthy()
+    await db.execute(
+      sql`UPDATE figma_jobs SET state = 'running', lease = 'expired', lease_until = 0, frames = '[]' WHERE id = ${job.id}`,
+    )
+    const recovered = await drain(job)
+    expect(recovered).toMatchObject({
+      state: 'done',
+      total: 1,
+      frames: [{ state: 'existing', frameId: first.frames[0]?.frameId }],
+    })
   })
 })

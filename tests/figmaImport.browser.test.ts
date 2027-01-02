@@ -8,7 +8,8 @@ describe.skipIf(!findBrowserPath())('Figma toolbar', { timeout: 30_000 }, () => 
 
   it('opens the inline panel on the new canvas route from Home', async () => {
     const page = await pages.open()
-    await prepareCanvasPage(page)
+    await page.evaluateOnNewDocument(() => localStorage.setItem('doop:onboarding', '{"dismissed":true}'))
+    await prepareCanvasPage(page, { '/api/canvases/c/figma/jobs': null })
     await showCanvasPage(
       page,
       [canvasFrame({ id: 'fixture', name: 'Fixture', x: 0, y: 0, width: 320, height: 480 })],
@@ -21,11 +22,27 @@ describe.skipIf(!findBrowserPath())('Figma toolbar', { timeout: 30_000 }, () => 
 
   it.each([0, 26])('reports an empty Figma frame list with %i skipped', async (skipped) => {
     const page = await pages.open()
+    const job = {
+      id: 'empty-import',
+      state: 'done',
+      total: skipped,
+      frames: Array.from({ length: skipped }, (_, i) => ({
+        figmaId: `1:${i}`,
+        name: `Existing frame ${i}`,
+        state: 'existing',
+      })),
+      retryAt: null,
+      error: null,
+      recovery: null,
+    }
+    let submitted = false
     page.on('request', (request) => {
-      if (new URL(request.url()).pathname !== '/api/canvases/c/figma') return
+      const path = new URL(request.url()).pathname
+      if (path === '/api/canvases/c/figma' && request.method() === 'POST') submitted = true
+      else if (path !== '/api/canvases/c/figma/jobs') return
       void request.respond({
         contentType: 'application/json',
-        body: JSON.stringify({ frames: [], skipped }),
+        body: JSON.stringify(submitted ? job : null),
       })
     })
     await prepareCanvasPage(page)
@@ -50,6 +67,7 @@ describe.skipIf(!findBrowserPath())('Figma toolbar', { timeout: 30_000 }, () => 
     { width: 390, recovery: 'access_denied', title: 'Access denied' },
   ])('keeps $title docked and reopens that attempt', async ({ width, recovery, title }) => {
     const page = await pages.open()
+    await page.evaluateOnNewDocument(() => localStorage.setItem('doop:onboarding', '{"dismissed":true}'))
     await page.setViewport({ width, height: 820 })
     let attempts = 0
     page.on('request', (request) => {
@@ -61,7 +79,7 @@ describe.skipIf(!findBrowserPath())('Figma toolbar', { timeout: 30_000 }, () => 
         body: JSON.stringify({ error: 'Sample recovery instructions.', recovery }),
       })
     })
-    await prepareCanvasPage(page)
+    await prepareCanvasPage(page, { '/api/canvases/c/figma/jobs': null })
     await showCanvasPage(
       page,
       [canvasFrame({ id: 'fixture', name: 'Fixture', x: 0, y: 0, width: 320, height: 480 })],
@@ -90,19 +108,25 @@ describe.skipIf(!findBrowserPath())('Figma toolbar', { timeout: 30_000 }, () => 
   })
 
   for (const width of [1440, 390]) {
-    it(`selects Figma frames in the canvas navigation at ${width}px`, async () => {
+    it(`restores a finished Figma import after reload at ${width}px`, async () => {
       const page = await pages.open()
       await page.setViewport({ width, height: 820 })
       await page.evaluateOnNewDocument(() => localStorage.setItem('doop:onboarding', '{"dismissed":true}'))
       const bodies: Record<string, unknown>[] = []
+      let receipt: object | null = null
       page.on('request', (request) => {
-        if (new URL(request.url()).pathname !== '/api/canvases/c/figma') return
-        bodies.push(JSON.parse(request.postData() ?? '{}') as Record<string, unknown>)
-        const result =
-          bodies.length === 1
-            ? { frames: [{ id: '1:2', name: 'Example screen' }] }
-            : { imported: [{ id: 'example', name: 'Example screen' }], skipped: 0 }
-        void request.respond({ contentType: 'application/json', body: JSON.stringify(result) })
+        const path = new URL(request.url()).pathname
+        if (path === '/api/canvases/c/figma') {
+          bodies.push(JSON.parse(request.postData() ?? '{}') as Record<string, unknown>)
+          receipt = {
+            id: 'job',
+            state: 'done',
+            total: 1,
+            url: bodies[0]?.url,
+            frames: [{ figmaId: '1:2', state: 'imported', name: 'Example screen' }],
+          }
+        } else if (path !== '/api/canvases/c/figma/jobs') return
+        void request.respond({ contentType: 'application/json', body: JSON.stringify(receipt) })
       })
       await prepareCanvasPage(page)
       await showCanvasPage(page, [
@@ -138,21 +162,20 @@ describe.skipIf(!findBrowserPath())('Figma toolbar', { timeout: 30_000 }, () => 
       await page.waitForSelector('[role="dialog"]', { hidden: true })
       await page.locator(`${figma} input`).fill(link)
       await page.locator(`${figma} button[type="submit"]`).click()
-      await page.locator(`${figma} button ::-p-text(Example screen)`).click()
-      expect(await page.$eval(`${figma} button[aria-pressed]`, (button) => button.getAttribute('aria-pressed'))).toBe(
-        'true',
-      )
-      if (process.env.FIGMA_SHOT) await page.screenshot({ path: `${process.env.FIGMA_SHOT}-${width}.png` })
-      await page.locator(`${figma} button[type="submit"]`).click()
       await page.waitForFunction(() =>
-        document.querySelector('[data-figma-job] [role="status"]')?.textContent?.includes('Imported 1.'),
+        document.querySelector('[data-figma-job] [role="status"]')?.textContent?.includes('1 of 1 imported'),
       )
-      expect(bodies[1]).toMatchObject({ url: link, frame_ids: ['1:2'] })
+      expect(bodies[0]).toMatchObject({ url: link })
+      await page.reload()
+      await page.waitForFunction(() =>
+        document.querySelector('[data-figma-job] [role="status"]')?.textContent?.includes('1 of 1 imported'),
+      )
+      await page.locator('[data-figma-job] button').click()
       await page.locator(`${figma} button ::-p-text(Close)`).click()
       await page.waitForSelector(figma, { hidden: true })
       await page.locator('[data-figma-job] button').click()
       await page.waitForSelector(figma, { visible: true })
-      expect(bodies).toHaveLength(2)
+      expect(bodies).toHaveLength(1)
     })
   }
 })
