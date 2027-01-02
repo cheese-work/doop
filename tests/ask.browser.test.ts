@@ -12,7 +12,14 @@ it.each([1440, 390, 901, 1023, 1024, 1152, 1280, 1366])(
       html: '<body style="background:white;padding:20px;font:20px sans-serif"><h2>Payment</h2><p>Order total · $264</p><button style="width:240px;height:52px;border-radius:26px;background:#222;color:white">Pay $264</button></body>',
     }
     const scope = { frameId: 'pay', selector: 'body:nth-of-type(1) > button:nth-of-type(1)' }
-    const task = { id: 'ask', status: 'Pin it to the bottom', scope, startedAt: 1, color: 'blue', agentName: 'Doop' }
+    const task = {
+      id: 'ask',
+      status: 'Pin it to the bottom',
+      scope,
+      startedAt: Date.now(),
+      color: 'blue',
+      agentName: 'Doop',
+    }
     await openCanvasPage(page, [frame], '', {}, { '/api/canvases/c/cards': task })
     await page.evaluate(() => window.canvasPageHarness.connect())
     await page.evaluate(() => document.querySelector<HTMLButtonElement>('header button[aria-label="Dismiss"]')?.click())
@@ -93,16 +100,10 @@ it.each([1440, 390, 901, 1023, 1024, 1152, 1280, 1366])(
     await snap('retry')
     await page.evaluate((t) => {
       window.canvasPageHarness.pick(null)
-      window.canvasPageHarness.patchFrame('pay', {
-        html: window.canvasPageHarness
-          .frameHtml('pay')
-          .replace('width:240px', 'position:fixed;bottom:24px;width:240px'),
-        updatedAt: 2,
-      })
       window.canvasPageHarness.setTasks([
         {
           ...t,
-          endedAt: 3,
+          endedAt: Date.now(),
           reply: 'Pinned Pay to the bottom',
           askRender: { frameId: 'pay', updatedAt: 2, rendered: 0 },
         },
@@ -110,8 +111,115 @@ it.each([1440, 390, 901, 1023, 1024, 1152, 1280, 1366])(
     }, task)
     await page.waitForFunction(() => document.body.innerText.includes('Pinned Pay to the bottom'), { timeout: 3000 })
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+    expect(await page.$('img[alt="After"]')).toBeNull()
+    await snap('waiting')
+    await page.evaluate(() => {
+      window.canvasPageHarness.patchFrame('pay', {
+        html: window.canvasPageHarness
+          .frameHtml('pay')
+          .replace('width:240px', 'position:fixed;bottom:24px;width:240px'),
+        updatedAt: 2,
+      })
+    })
+    await page.waitForSelector('img[alt="After"]', { timeout: 4000 })
+    expect(await page.$eval('img[alt="Before"]', (img) => (img as HTMLImageElement).naturalWidth)).toBe(240)
+    const positions = await page.evaluate(async () => {
+      const read = async (side: string) => {
+        const img = document.querySelector<HTMLImageElement>('img[alt="' + side + '"]')!
+        await img.decode()
+        const c = document.createElement('canvas')
+        c.width = img.naturalWidth
+        c.height = img.naturalHeight
+        const ctx = c.getContext('2d')!
+        ctx.drawImage(img, 0, 0)
+        return [c.height, ...[26, c.height - 26].map((y) => ctx.getImageData(40, y, 1, 1).data[0])]
+      }
+      return Promise.all(['Before', 'After'].map(read))
+    })
+    expect.soft(positions[0]![0]).toBeGreaterThan(180)
+    expect.soft(positions).toEqual([
+      [positions[0]![0], 34, 255],
+      [positions[0]![0], 255, 34],
+    ])
     await snap('reply')
     await page.click('[aria-label="Close request"]')
+  },
+  20000,
+)
+
+it.each(['stay', 'pan away', 'switch pages', 'retry from Activity'])(
+  'captures the matching render when users %s during Ask',
+  async (mode) => {
+    const page = await pages.open()
+    await page.setViewport({ width: 1440, height: 900 })
+    const frame = {
+      ...canvasFrame({ id: 'pay', name: 'Payment', x: 0, y: 0, width: 320, height: 440 }),
+      html: '<body><button style="background:black;width:160px">Pay</button></body>',
+    }
+    const scope = { frameId: 'pay', selector: 'body:nth-of-type(1) > button:nth-of-type(1)' }
+    const task = {
+      id: 'ask',
+      status: 'Make Pay blue',
+      scope,
+      startedAt: 1,
+      color: 'blue',
+      agentName: 'Doop',
+      queuedBy: 'Tester',
+    }
+    await openCanvasPage(
+      page,
+      [frame],
+      '',
+      {
+        pages: [
+          { id: 'shop', name: 'Shop' },
+          { id: 'billing', name: 'Billing' },
+        ],
+      },
+      { '/api/canvases/c/cards': task },
+    )
+    await page.evaluate((s) => {
+      const h = window.canvasPageHarness
+      h.connect()
+      h.pick(s)
+    }, scope)
+    await page.locator('textarea[placeholder="Ask for a change"]').fill(task.status)
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('[aria-label="Close request"]', { timeout: 4000 })
+    await page.evaluate((away) => {
+      const h = window.canvasPageHarness
+      h.pick(null)
+      if (away) h.setViewport(-8000, -8000, 0.05)
+    }, mode === 'pan away')
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    if (mode === 'switch pages') {
+      await page.evaluate(() => window.canvasPageHarness.setActivePage('billing'))
+      await page.waitForSelector('[data-frame-key="pay"]', { hidden: true, timeout: 3000 })
+    }
+    if (mode === 'retry from Activity') {
+      await page.evaluate((t) => window.canvasPageHarness.setTasks([{ ...t, failedAt: Date.now() }]), task)
+      await page.waitForFunction(() => document.body.innerText.includes('Retry'), { timeout: 3000 })
+      // The room broadcasts the reset even when another control initiated retry.
+      await page.evaluate((t) => window.canvasPageHarness.setTasks([t]), task)
+    }
+    await page.evaluate((t) => {
+      const h = window.canvasPageHarness
+      h.patchFrame('pay', { html: h.frameHtml('pay').replace('black', 'blue'), updatedAt: 2 })
+      h.setTasks([
+        { ...t, endedAt: Date.now(), reply: 'Blue', askRender: { frameId: 'pay', updatedAt: 2, rendered: 0 } },
+      ])
+    }, task)
+    if (mode === 'switch pages') {
+      // Stay away past the bridge's two-second reply deadline.
+      await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 2300)))
+      expect(await page.$('[data-frame-key="pay"]')).toBeNull()
+      await page.evaluate(() => window.canvasPageHarness.setActivePage('shop'))
+    }
+    await page.waitForSelector('img[alt="After"]', { timeout: 6000 })
+    expect(await page.$eval('img[alt="After"]', (el) => el.getAttribute('src'))).not.toBe(
+      await page.$eval('img[alt="Before"]', (el) => el.getAttribute('src')),
+    )
+    if (mode === 'pan away') expect((await page.evaluate(() => window.canvasPageHarness.viewport())).zoom).toBe(0.05)
   },
   20000,
 )

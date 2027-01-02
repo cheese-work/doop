@@ -108,10 +108,19 @@ async function executeComposeCommand(command: ComposeCommand, checkRequest?: () 
   let source = before
   if (content !== undefined) {
     if (before.readOnly) throw new Error('This source is read-only; publish a build with live values.')
-    if (command.replay && (command.buildId !== buildId || before.content === content)) return { source: before }
+    if (command.replay && command.buildId !== buildId) return { source: before }
+    const markPreview = () =>
+      useStore.getState().patchMountFrame(frameId, {
+        askPreview: command.previewId ? { id: command.previewId, build: buildId } : undefined,
+      })
+    if (command.replay && before.content === content) {
+      markPreview()
+      return { source: before }
+    }
     const expectedSha = command.replay && command.replayBaseSha256 === before.sha256 ? before.sha256 : baseSha256
     if (expectedSha !== before.sha256) throw new Error('Source changed; read again and rebase the edit.')
     checkRequest?.()
+    useStore.getState().patchMountFrame(frameId, { askPreview: undefined })
     const applied = await ask('host:applySource', { content, baseSha256: expectedSha })
     if (applied.type !== 'mount:sourceApplied')
       throw new Error(
@@ -123,6 +132,7 @@ async function executeComposeCommand(command: ComposeCommand, checkRequest?: () 
     if (useStore.getState().mountFrames[frameId]?.source?.filePath === source.filePath)
       useStore.getState().patchMountFrame(frameId, { source })
     sendToMount(frameId, { type: 'host:requestTree' })
+    markPreview()
   }
   if (command.replay) return { source }
   const applied = content !== undefined

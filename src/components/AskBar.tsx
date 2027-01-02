@@ -1,5 +1,7 @@
+import { AskPictures } from './AskPictures'
 import { createPortal } from 'react-dom'
 import { Textarea } from './ui/textarea'
+import { captureAsk, followAsk, type AskSource, type AskPair } from '../lib/askCrops'
 import { useState } from 'react'
 import { api } from '../lib/api'
 import { useStore } from '../lib/store'
@@ -26,12 +28,19 @@ export function AskBar({
   const frame = useStore((s) => s.canvas?.frames.find((f) => f.id === pick?.frameId))
   const nodes = useStore((s) => pick && s.mountFrames[pick.frameId]?.nodes)
   const connected = useStore((s) => s.connected)
-  const [sent, setSent] = useState<{ card: AgentTask; label: string }>()
+  const [sent, setSent] = useState<{ card: AgentTask; label: string; before: boolean; pair?: AskPair | null }>()
   const live = useStore((s) => sent && s.tasks.find((t) => t.id === sent.card.id))
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const card = live ?? sent?.card
+  const pair = !sent?.before || !card?.askRender ? null : sent.pair
+  function follow(card: AgentTask, before?: AskSource) {
+    if (!before) return
+    followAsk(canvasId, card, before, (pair) => {
+      setSent((current) => (current?.card.id === card.id ? { ...current, pair } : current))
+    })
+  }
   if (hidden || (!sent && (!pick || !frame))) return null
   const layer = pick && frame && !nodes && findLayer(buildLayerTree(frame.html), pick.selector)
   const label =
@@ -48,6 +57,7 @@ export function AskBar({
     if (!pick || disabled) return
     setBusy(true)
     setError('')
+    const before = await captureAsk(pick).catch(() => undefined)
     const result = await sendPrompt({
       canvasId,
       text: text.trim(),
@@ -59,7 +69,8 @@ export function AskBar({
     setBusy(false)
     showReply()
     if (!result) return setError('Could not send. Try again.')
-    setSent({ card: result, label })
+    setSent({ card: result, label, before: !!before })
+    follow(result, before)
     setText('')
   }
   async function change() {
@@ -67,14 +78,16 @@ export function AskBar({
     setBusy(true)
     setError('')
     try {
-      if (card.failedAt) await api.retryCard(canvasId, card.id)
-      else await api.stopCard(canvasId, card.id)
+      if (card.failedAt) {
+        await api.retryCard(canvasId, card.id)
+      } else await api.stopCard(canvasId, card.id)
     } catch {
       setError('Could not update request.')
     } finally {
       setBusy(false)
     }
   }
+  const waiting = card?.askRender && sent?.before && pair === undefined
   const reply = (card?.endedAt || card?.failedAt || error) && (
     <section
       aria-live="polite"
@@ -89,6 +102,9 @@ export function AskBar({
         {error ||
           (!connected ? 'Offline' : card?.failureReason || card?.reply || (card?.endedAt ? 'Finished' : 'Working…'))}
       </p>
+      {card?.endedAt &&
+        !card.failedAt &&
+        (pair ? <AskPictures pair={pair} /> : <p>{pair === null ? 'Preview unavailable' : 'Waiting for preview…'}</p>)}
     </section>
   )
   return (
@@ -104,7 +120,7 @@ export function AskBar({
         {card ? (
           <>
             <span className="min-w-0 flex-1 truncate">
-              {card.failedAt ? 'Failed' : card.endedAt ? 'Finished' : 'Working…'}
+              {card.failedAt ? 'Failed' : card.endedAt ? (waiting ? 'Waiting for preview…' : 'Finished') : 'Working…'}
             </span>
             {!card.endedAt && (
               <Button disabled={busy || !connected} onClick={change}>
