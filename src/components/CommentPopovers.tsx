@@ -1,3 +1,4 @@
+import { CommentVariantButton } from './CommentVariantButton'
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { ElementComment, SourceRef } from '../../shared/types'
@@ -418,6 +419,7 @@ export function CommentThread({
   onReply,
   onResolve,
   onRetry,
+  onOpenVariant,
 }: {
   /** root comment first, then its replies oldest → newest */
   thread: ElementComment[]
@@ -426,6 +428,7 @@ export function CommentThread({
   onReply: (text: string, mentions: string[]) => Promise<unknown>
   onResolve: () => void
   onRetry: (commentId: string) => void
+  onOpenVariant?: (view: string) => void
 }) {
   const t = useT()
   const [reply, setReply] = useState('')
@@ -488,6 +491,7 @@ export function CommentThread({
                   )}
                 </span>
               </div>
+              <CommentVariantButton comment={c} onOpen={onOpenVariant} />
               {c.sourceRef && (
                 <div
                   data-testid="comment-thread-source-ref"

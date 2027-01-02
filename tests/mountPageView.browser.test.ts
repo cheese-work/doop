@@ -148,4 +148,32 @@ describe.skipIf(!findBrowserPath())('shared mounted page views', () => {
     await page.waitForFunction(() => document.querySelectorAll('[data-mount-view-missing="320.de"]').length === 2)
     expect(await page.$$('iframe[data-mount-frame]')).toHaveLength(0)
   })
+
+  it('opens the recorded preview variant from a comment', async () => {
+    const page = await pages.open()
+    await page.setViewport({ width: 1440, height: 900 })
+    await prepareCanvasPage(page, { [build + 'meta.json']: { views: ['411.en', '320.fr'] } }, { [build]: mount })
+    await showCanvasPage(page, [home], '?view=411.en', {}, [
+      {
+        id: 'note',
+        canvasId: 'c',
+        frameId: 'Home',
+        x: 160,
+        y: 150,
+        snippet: '',
+        from: 'Reviewer',
+        text: 'Check the compact header',
+        at: 1,
+        mountView: '320.fr',
+      },
+    ])
+    await page.waitForSelector('iframe[data-mount-frame="Home"]')
+    await page
+      .locator('[role="tab"]')
+      .filter((el) => el.textContent?.startsWith('Comments') === true)
+      .click()
+    await page.locator('[role="tabpanel"] button[aria-label="Open Small phone 320 · French"]').click()
+    expect(new URL(page.url()).searchParams.get('view')).toBe('320.fr')
+    await page.waitForSelector('iframe[data-mount-frame="Home"][src*="view=320.fr"]')
+  })
 })

@@ -747,6 +747,8 @@ export interface ElementComment {
   sourceRef?: SourceRef
   /** how it was drawn onto a mount frame (layer, rectangle or arrow); set on a thread's root only */
   annotation?: CommentAnnotation
+  /** Preview variant shown when this message was written; absent on legacy messages. */
+  mountView?: string
   /** outerHTML excerpt of the element, for agent context and dead-anchor display ('' off an element) */
   snippet: string
   /** canvas comment: the page it sits on … */

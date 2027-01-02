@@ -1151,7 +1151,7 @@ async function frameAnchor(frame: Frame, input: FrameAnchorInput, by: string): P
 
 export async function addElementComment(
   frameId: string,
-  input: FrameAnchorInput & { text: string; mentions?: ResolvedMentions },
+  input: FrameAnchorInput & { text: string; mentions?: ResolvedMentions; mountView?: string },
   from: string,
   fromUserId?: string,
   kind: ActorKind = 'user',
@@ -1161,7 +1161,18 @@ export async function addElementComment(
   const anchor = await frameAnchor(frame, input, from)
   /* a frame deleted while its element was being stamped takes no comment */
   if (!store.getFrame(frameId)) return undefined
-  return postComment(frame.canvasId, anchor, input.text, from, fromUserId, kind, undefined, undefined, input.mentions)
+  return postComment(
+    frame.canvasId,
+    anchor,
+    input.text,
+    from,
+    fromUserId,
+    kind,
+    undefined,
+    undefined,
+    input.mentions,
+    input.mountView,
+  )
 }
 
 /** The anchor as it is written onto a comment; what the anchor does not
@@ -1477,6 +1488,7 @@ export async function replyToComment(
   clientRequestId?: string,
   /** the people the text @mentions, read by the caller (server/canvasPeople.ts) */
   mentions?: ResolvedMentions,
+  mountView?: string,
 ): Promise<ElementComment | Replayed | undefined> {
   /* a retry of an answered request is answered again, even once the thread is resolved */
   const prior = clientRequestId ? await existingReply(commentId, text, clientRequestId) : undefined
@@ -1500,6 +1512,7 @@ export async function replyToComment(
       open.root.id,
       clientRequestId,
       mentions,
+      mountView,
     )
   })
 }
@@ -1571,6 +1584,7 @@ async function postComment(
   clientRequestId?: string,
   /** the people the text @mentions, read by the caller (server/canvasPeople.ts) */
   mentions?: ResolvedMentions,
+  mountView?: string,
 ): Promise<ElementComment | Replayed | undefined> {
   const clean = text.trim()
   if (!clean) return undefined
@@ -1587,6 +1601,7 @@ async function postComment(
     id: nanoid(8),
     canvasId,
     ...anchorFields(anchor),
+    ...(frame && mountView ? { mountView } : {}),
     from,
     ...(fromUserId ? { fromUserId } : {}),
     text: clean,

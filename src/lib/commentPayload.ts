@@ -13,6 +13,7 @@ export interface CommentAnchorHit {
   sourceRef?: SourceRef
   /** the box or arrow a mount-frame annotation drew, or the layer it picked */
   annotation?: CommentAnnotation
+  mountView?: string
 }
 
 export interface CommentPayload {
@@ -25,6 +26,7 @@ export interface CommentPayload {
   elementOrigin?: { x: number; y: number }
   sourceRef?: SourceRef
   annotation?: CommentAnnotation
+  mountView?: string
 }
 
 /**
@@ -40,6 +42,7 @@ export function commentPayload(anchor: CommentAnchorHit, text: string): CommentP
     ...(anchor.elementId ? { elementId: anchor.elementId } : {}),
     ...(anchor.sourceRef ? { sourceRef: anchor.sourceRef } : {}),
     ...(anchor.annotation ? { annotation: anchor.annotation } : {}),
+    ...(anchor.mountView ? { mountView: anchor.mountView } : {}),
     snippet: anchor.snippet,
     text,
     x: anchor.point?.x ?? anchor.rect.x,

@@ -649,6 +649,7 @@ export const comments = pgTable(
     sourceRef: jsonb('source_ref').$type<SourceRef>(),
     /* how the comment was drawn onto a mount frame (layer / rectangle / arrow); null on every older row */
     annotation: jsonb('annotation').$type<CommentAnnotation>(),
+    mountView: text('mount_view'),
     selector: text('selector'),
     snippet: text('snippet').notNull(),
     pageId: text('page_id'),

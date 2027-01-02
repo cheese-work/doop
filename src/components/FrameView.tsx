@@ -1,3 +1,4 @@
+import { commentMountView, openCommentMountView } from '../lib/commentMountView'
 import {
   memo,
   useCallback,
@@ -385,6 +386,7 @@ interface ProbeHit {
   annotation?: CommentAnnotation
   /** which annotation draft this is: a new one gets a fresh composer, never the last one's text */
   draftId?: number
+  mountView?: string
 }
 
 /* what a surface click's probe is for; see `probeIntent` */
@@ -1659,7 +1661,8 @@ export const FrameView = memo(function FrameView({
    *  during render: it notes the store's pick it was set over. */
   function setProbe(hit: ProbeHit | null) {
     probedOver.current = { probe: hit?.selector ?? null, pick: useStore.getState().selectedElement }
-    setProbeState(hit)
+    const mountView = hit && (hit.mountView ?? commentMountView(mountUrl))
+    setProbeState(hit && mountView ? { ...hit, mountView } : hit)
   }
   /* an annotation composer set aside while a thread is open: its text and its shape come back
      together when that thread closes, and go only on a post or an explicit discard */
@@ -3704,9 +3707,10 @@ export const FrameView = memo(function FrameView({
                       >
                         <CommentThread
                           thread={thread}
+                          onOpenVariant={baseMountUrl && viewSource(baseMountUrl) ? openCommentMountView : undefined}
                           onReply={(text, mentions) =>
                             api
-                              .replyComment(c.id, text, mentions)
+                              .replyComment(c.id, text, mentions, commentMountView(mountUrl))
                               .then(() => posthog.capture('element_comment_replied'))
                               .catch((err) => {
                                 /* the wall explains a hit limit; anything else

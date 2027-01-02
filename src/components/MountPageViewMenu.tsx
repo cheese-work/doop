@@ -1,3 +1,4 @@
+import { languageName, phoneName } from '../lib/commentMountView'
 import { useContext } from 'react'
 import { MountPageViewContext } from '../lib/mountPageView'
 import { setPageView } from '../lib/pageUrl'
@@ -9,16 +10,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from './ui/dropdown-menu'
-
-const languageNames = new Intl.DisplayNames(['en'], { type: 'language' })
-
-function languageName(locale: string) {
-  try {
-    return languageNames.of(locale) ?? locale
-  } catch {
-    return locale
-  }
-}
 
 export function MountPageViewMenu() {
   const view = useContext(MountPageViewContext)
@@ -87,7 +78,7 @@ export function MountPageViewMenu() {
                   ) ??
                   options.find((option) => option.locale === reference?.locale) ??
                   (selected ? undefined : options[0])
-                const label = width === 320 ? 'Small phone 320' : `Phone ${width}`
+                const label = phoneName(width)
                 return item(label, next?.id)
               })}
               {item('Foldable', undefined)}

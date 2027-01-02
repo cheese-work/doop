@@ -1,3 +1,5 @@
+import { isCommentMountView } from '../shared/commentMountView.ts'
+import { detectMountUrl, isSafeMountPath } from '../shared/mountApps.ts'
 import { parsePageMount } from '../shared/mountPages.ts'
 import { clientAssets } from './clientAssets.ts'
 import { orderedSend } from './orderedSend.ts'
@@ -4255,6 +4257,11 @@ async function storeComment<T>(
   }
 }
 
+async function acceptsCommentMountView(frameId: string | undefined): Promise<boolean> {
+  const frame = frameId ? await store.loadFrame(frameId) : undefined
+  return !!frame && isSafeMountPath(detectMountUrl(frame.html))
+}
+
 /* through writeRoute: an element comment stamps the element's id through the canvas write
    entry, and a rejection there undoes the request instead of leaving it unanswered */
 app.post(
@@ -4264,6 +4271,10 @@ app.post(
     if (!frame) return
     const { selector, elementId, snippet, x, y, elementOrigin, sourceRef: rawSourceRef, annotation } = req.body ?? {}
     const text = String(req.body?.text ?? '').trim()
+    const mountView: unknown = req.body?.mountView
+    if (mountView !== undefined && (!isCommentMountView(mountView) || !(await acceptsCommentMountView(frame.id)))) {
+      return res.status(400).json({ error: 'invalid mount view for this frame' })
+    }
     const parsedSourceRef = parseOptionalSourceRef(rawSourceRef)
     if (!parsedSourceRef.ok) return res.status(400).json({ error: parsedSourceRef.error })
     const parsedAnnotation = parseOptionalAnnotation(annotation)
@@ -4297,6 +4308,7 @@ app.post(
           sourceRef: parsedSourceRef.value,
           annotation: parsedAnnotation.value,
           mentions,
+          mountView,
         },
         req.user!.name,
         req.user!.id,
@@ -4400,8 +4412,13 @@ app.post('/api/comments/:id/replies', async (req, res) => {
     if (stored.value) return res.json(stored.value)
   }
   const canvas = store.getCanvas(found.canvasId)
-  if (!text || !canvas || !(await actions.openThread(req.params.id))) {
+  const open = text && canvas ? await actions.openThread(req.params.id) : undefined
+  if (!canvas || !open) {
     return res.status(404).json({ error: 'thread resolved or empty text' })
+  }
+  const mountView: unknown = req.body?.mountView
+  if (mountView !== undefined && (!isCommentMountView(mountView) || !(await acceptsCommentMountView(open.frame?.id)))) {
+    return res.status(400).json({ error: 'invalid mount view for this frame' })
   }
   const mentions = await resolveCommentMentions(canvas, text, {
     authorIds: threadAuthorIds(found),
@@ -4417,7 +4434,16 @@ app.post('/api/comments/:id/replies', async (req, res) => {
     }
   }
   const stored = await storeComment(res, req.user!.id, gate, () =>
-    actions.replyToComment(req.params.id, text, req.user!.name, req.user!.id, 'user', clientRequestId, mentions),
+    actions.replyToComment(
+      req.params.id,
+      text,
+      req.user!.name,
+      req.user!.id,
+      'user',
+      clientRequestId,
+      mentions,
+      mountView,
+    ),
   )
   if (!stored) return
   const reply = stored.value
