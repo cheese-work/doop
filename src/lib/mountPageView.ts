@@ -88,3 +88,8 @@ export function mountUrlWithPageView(url: string, view: string): string {
   target.searchParams.set('view', view)
   return `${target.pathname}${target.search}${target.hash}`
 }
+
+/** The scale of mount viewport coordinates inside the saved frame. */
+export function mountViewFit(frameWidth: number, viewWidth?: number): number {
+  return viewWidth ? Math.min(1, frameWidth / viewWidth) : 1
+}

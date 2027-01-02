@@ -1,3 +1,4 @@
+import { mountViewFit } from '../lib/mountPageView'
 import { parseStaticMountTarget } from '../../shared/mountApps'
 import { subscribeWokenMounts, wokenMounts } from '../lib/mountWake'
 import {
@@ -1137,7 +1138,7 @@ export function NeutralMountFrame({
      brings it back to the frame's box. CSS `zoom` scales `left`/`top` too, so the position sits on the wrapper and
      `zoom` on the iframe, never both on one element. */
   const counter = layoutZoom && !isHtmlVectorMount ? counterZoom(layoutZoom) : null
-  const fit = viewWidth ? Math.min(1, width / viewWidth) : 1
+  const fit = mountViewFit(width, viewWidth)
   const baseW = crop ? Math.round(crop.width * crop.scale) : (viewWidth ?? width)
   const baseH = crop ? Math.round(crop.height * crop.scale) : viewWidth ? Math.ceil(height / fit) : height
   /* a clear on its way (RC-52 P1): the window takes the frame's size now, the wrapper keeps the old crop's place */

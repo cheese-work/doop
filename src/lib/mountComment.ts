@@ -6,7 +6,22 @@
  * hands an agent the exact Kotlin file, line and composable, with no HTML anchor to look up.
  */
 import type { SourceRef } from '../../shared/types'
-import { mountSelector, type MountNode } from './neutralMountBridge'
+import { mountSelector, type MountBounds, type MountNode } from './neutralMountBridge'
+
+export function scaleMountBounds(bounds: MountBounds, scale: number): MountBounds {
+  if (scale === 1) return bounds
+  const { x, y, width, height } = bounds
+  return { x: x * scale, y: y * scale, width: width * scale, height: height * scale }
+}
+
+export function scaleMountNodes(nodes: MountNode[], scale: number): MountNode[] {
+  if (scale === 1) return nodes
+  return nodes.map((node) => ({
+    ...node,
+    bounds: scaleMountBounds(node.bounds, scale),
+    children: scaleMountNodes(node.children, scale),
+  }))
+}
 
 /** The deepest node whose box holds the point; a later sibling paints over an earlier one, so it wins. */
 export function resolveMountHit(nodes: readonly MountNode[], x: number, y: number): MountNode | null {
