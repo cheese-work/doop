@@ -751,7 +751,7 @@ describe('switch_mount_branch (RC-619)', () => {
     }
   })
 
-  it.each([{ id: 'archive' }, { id: 'ledger', ledger: true }, { id: 'finished' }])(
+  it.each([{ id: 'archive' }, { id: 'ledger', ledger: true as const }, { id: 'finished' }])(
     'allows a mount to move into a mixed-use destination: $id',
     async (page) => {
       const { client, close, id } = await setup()
@@ -762,10 +762,10 @@ describe('switch_mount_branch (RC-619)', () => {
         actions.updateFrame(
           (resident.parsed.frame as { id: string }).id,
           { pageId: page.id },
-          { kind: 'user', name: OWNER },
+          { kind: 'user', name: OWNER, color: '#000' },
         )
         const finished = page.id === 'finished'
-        if (finished) canvas.pages!.find((candidate) => candidate.id === page.id)!.finished = true
+        if (finished) canvas.pages!.find((candidate) => candidate.id === page.id)!.finished = { at: 1, by: OWNER }
         const result = await call(client, 'upsert_mount_frame', {
           canvasId: 'c1',
           pageId: page.id,

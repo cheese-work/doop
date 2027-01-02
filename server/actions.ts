@@ -1,3 +1,4 @@
+import { frameMountSource } from '../shared/mountPages.ts'
 import { createHash } from 'node:crypto'
 import { parseCardScope } from '../shared/cardScope.ts'
 import type { ResolvedMentions } from '../shared/personMentions.ts'
@@ -1583,10 +1584,15 @@ async function postComment(
   const at = Math.max(Date.now(), (commentClock.get(canvasId) ?? 0) + 1, (list[0]?.at ?? 0) + 1)
   commentClock.set(canvasId, at)
   const frame = 'frame' in anchor ? anchor.frame : undefined
+  const fields = anchorFields(anchor)
+  if (!parentId && frame && fields.sourceRef) {
+    const mountSource = frameMountSource(frame)
+    if (mountSource) fields.sourceRef = { ...fields.sourceRef, mountSource }
+  }
   const comment: ElementComment = {
     id: nanoid(8),
     canvasId,
-    ...anchorFields(anchor),
+    ...fields,
     from,
     ...(fromUserId ? { fromUserId } : {}),
     text: clean,

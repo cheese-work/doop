@@ -211,6 +211,8 @@ export interface CommunityItem {
   frames: { id: string; name: string; width: number; height: number }[]
 }
 
+export type BranchHistory = 'merged' | 'deleted'
+
 export interface PageMount {
   kind: 'branch' | 'flow'
   app: string
@@ -693,6 +695,8 @@ export interface SourceRef {
   imageHeightPx: number
   /** the layer selector the comment was pinned with (`mount:<nodeId>` on a live mount); absent for a rendered preview */
   selector?: string
+  /** Mount at the time this comment was placed, when a source reference was captured. */
+  mountSource?: Pick<PageMount, 'app' | 'branch'>
 }
 
 /** A mounted layer a designer annotated or pointed at (a `MountNode`). */
