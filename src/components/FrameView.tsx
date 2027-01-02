@@ -1661,8 +1661,7 @@ export const FrameView = memo(function FrameView({
    *  during render: it notes the store's pick it was set over. */
   function setProbe(hit: ProbeHit | null) {
     probedOver.current = { probe: hit?.selector ?? null, pick: useStore.getState().selectedElement }
-    const mountView = hit && (hit.mountView ?? commentMountView(mountUrl))
-    setProbeState(hit && mountView ? { ...hit, mountView } : hit)
+    setProbeState(hit)
   }
   /* an annotation composer set aside while a thread is open: its text and its shape come back
      together when that thread closes, and go only on a post or an explicit discard */
@@ -2067,6 +2066,7 @@ export const FrameView = memo(function FrameView({
       ...(sourceRef ? { sourceRef } : {}),
       ...(a ? { annotation: a } : {}),
       draftId: ++draftSeq.current,
+      mountView: commentMountView(mountUrl),
     })
     setComposePrefill('')
     setComposing(true)
@@ -2110,12 +2110,13 @@ export const FrameView = memo(function FrameView({
   function commentOnFrame() {
     closeElementPopovers()
     /* a frame smaller than the inset keeps the pin on itself, at its middle */
-    setProbe(
-      frameCommentHit(
+    setProbe({
+      ...frameCommentHit(
         Math.min(FRAME_NAME_COMMENT_AT, frame.width / 2),
         Math.min(FRAME_NAME_COMMENT_AT, frame.height / 2),
       ),
-    )
+      mountView: commentMountView(mountUrl),
+    })
     setComposing(true)
   }
 
@@ -2137,10 +2138,10 @@ export const FrameView = memo(function FrameView({
         /* pin to the deepest layer of the mount's tree under the click, with its Kotlin source location;
            a click on no layer comments on the frame at the point */
         const nodes = useStore.getState().mountFrames[frame.id]?.nodes ?? []
-        setProbe(
+        const hit =
           mountCommentHit(scaleMountNodes(nodes, mountFit), { x, y }, frame.width, frame.height) ??
-            frameCommentHit(x, y),
-        )
+          frameCommentHit(x, y)
+        setProbe({ ...hit, mountView: commentMountView(mountUrl) })
         setComposePrefill('')
         setComposing(true)
         return
