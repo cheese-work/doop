@@ -1,3 +1,6 @@
+import { pageMountLabel } from '../../shared/mountPages'
+import { CommentVariantButton } from './CommentVariantButton'
+import { commentMountView, openCommentMountView } from '../lib/commentMountView'
 import { useMemo, useRef, useState } from 'react'
 import { colorFor } from '../../shared/types'
 import { canCommentOpenCanvas, useStore } from '../lib/store'
@@ -5,6 +8,7 @@ import { api } from '../lib/api'
 import { posthog } from '../lib/posthog'
 import { timeAgo } from '../lib/time'
 import { isComposingEnter } from '../lib/keys'
+import { detectMountUrl, isSafeMountPath } from '../../shared/mountApps'
 import { isCanvasComment } from '../../shared/comments'
 import { pageThreads, threadState, type CommentThreadGroup, type ThreadState } from '../lib/comments'
 import { cn } from '@/lib/utils'
@@ -106,6 +110,7 @@ function reportLimit(err: unknown) {
  *  Open threads carry a reply field and a Resolve action. */
 function ThreadRow({ thread }: { thread: CommentThreadGroup }) {
   const { root, frame } = thread
+  const mountSource = root.mountSource ?? root.sourceRef?.mountSource
   const resolved = threadState(thread) === 'resolved'
   /* a view link reads threads; it neither replies nor resolves */
   const canComment = useStore(canCommentOpenCanvas)
@@ -131,13 +136,23 @@ function ThreadRow({ thread }: { thread: CommentThreadGroup }) {
     if (!resolved) s.requestOpenThread(root.id)
   }
 
+  const openVariant = isSafeMountPath(detectMountUrl(frame?.html))
+    ? (view: string) => {
+        goToThread()
+        openCommentMountView(view)
+      }
+    : undefined
+
   async function reply() {
     const text = draft.trim()
     if (!text || sending) return
     setSending(true)
     setFailed(false)
     try {
-      await api.replyComment(root.id, text, mentions.picked(text))
+      const mountUrl = frame && useStore.getState().mountFrames[frame.id]?.url
+      const mountView = commentMountView(mountUrl)
+      const picked = mentions.picked(text)
+      await (mountView ? api.replyComment(root.id, text, picked, mountView) : api.replyComment(root.id, text, picked))
       posthog.capture('element_comment_replied')
       setDraft((current) => (current === draft ? '' : current))
     } catch (err) {
@@ -190,6 +205,15 @@ function ThreadRow({ thread }: { thread: CommentThreadGroup }) {
             <span className={cn('col-span-2 min-w-0 break-words pl-[22px] text-ink-soft', !resolved && 'line-clamp-3')}>
               <MentionText text={root.text} />
             </span>
+            {root.mountView && (
+              <div className="col-span-2 pl-[22px]">
+                <CommentVariantButton
+                  comment={root}
+                  onOpen={openVariant}
+                  sourceLabel={mountSource && pageMountLabel(mountSource)}
+                />
+              </div>
+            )}
             {(frame || resolved) && (
               <span className="col-span-2 flex min-w-0 items-center gap-[7px] pl-[22px] text-caption text-ink-faint">
                 {resolved && (

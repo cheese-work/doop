@@ -1,3 +1,4 @@
+import { CommentVariantButton } from './CommentVariantButton'
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { ElementComment, SourceRef } from '../../shared/types'
@@ -419,6 +420,7 @@ export function CommentThread({
   onReply,
   onResolve,
   onRetry,
+  onOpenVariant,
 }: {
   /** root comment first, then its replies oldest → newest */
   thread: ElementComment[]
@@ -427,6 +429,7 @@ export function CommentThread({
   onReply: (text: string, mentions: string[]) => Promise<unknown>
   onResolve: () => void
   onRetry: (commentId: string) => void
+  onOpenVariant?: (view: string) => void
 }) {
   const t = useT()
   const [reply, setReply] = useState('')
@@ -475,6 +478,10 @@ export function CommentThread({
       <div ref={listRef} className="-mx-1 max-h-[240px] overflow-y-auto px-1">
         {thread.map((c, i) => {
           const status = agentStatus(c, t)
+          const source = i === 0 ? recorded : c.mountSource
+          let sourceLabel = source ? pageMountLabel(source) : undefined
+          if (i === 0 && sourceLabel && branchStatus === 'earlier') sourceLabel = `Earlier preview · ${sourceLabel}`
+          if (i === 0 && branchStatus === 'unknown') sourceLabel = 'Branch unknown'
           return (
             <div key={c.id} className={cn(i > 0 && 'mt-2 border-t border-line-soft pt-2')}>
               <div className="flex items-center justify-between gap-2 text-label">
@@ -498,12 +505,7 @@ export function CommentThread({
                   )}
                 </span>
               </div>
-              {i === 0 && (recorded || branchStatus === 'unknown') && (
-                <p className="mt-1 break-words text-caption text-ink-soft">
-                  {branchStatus === 'earlier' && 'Earlier preview · '}
-                  {recorded ? pageMountLabel(recorded) : 'Branch unknown'}
-                </p>
-              )}
+              <CommentVariantButton comment={c} onOpen={onOpenVariant} sourceLabel={sourceLabel} />
               {c.sourceRef && (
                 <div
                   data-testid="comment-thread-source-ref"

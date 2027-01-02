@@ -2044,6 +2044,7 @@ function commentFromRow(
     ...(row.sourceRef != null ? { sourceRef: row.sourceRef } : {}),
     ...(row.mountSource != null ? { mountSource: row.mountSource } : {}),
     ...(row.annotation != null ? { annotation: row.annotation } : {}),
+    ...(row.mountView != null ? { mountView: row.mountView } : {}),
     snippet: row.snippet,
     ...(row.pageId != null ? { pageId: row.pageId } : {}),
     ...(row.x != null ? { x: row.x } : {}),
@@ -2080,6 +2081,7 @@ function commentRow(c: ElementComment) {
     sourceRef: c.sourceRef ?? null,
     mountSource: c.mountSource ?? null,
     annotation: c.annotation ?? null,
+    mountView: c.mountView ?? null,
     /* the pre-element-id anchor is spent once the comment is saved again */
     selector: null,
     snippet: c.snippet,

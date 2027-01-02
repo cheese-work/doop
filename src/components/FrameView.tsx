@@ -1,3 +1,4 @@
+import { commentMountView, openCommentMountView } from '../lib/commentMountView'
 import { historicalBranchLabel, useBranchHistory } from './BranchHistory'
 import {
   memo,
@@ -391,6 +392,7 @@ interface ProbeHit {
   annotation?: CommentAnnotation
   /** which annotation draft this is: a new one gets a fresh composer, never the last one's text */
   draftId?: number
+  mountView?: string
 }
 
 /* what a surface click's probe is for; see `probeIntent` */
@@ -2080,6 +2082,7 @@ export const FrameView = memo(function FrameView({
       ...(sourceRef ? { sourceRef } : {}),
       ...(a ? { annotation: a } : {}),
       draftId: ++draftSeq.current,
+      mountView: commentMountView(mountUrl),
     })
     setComposePrefill('')
     setComposing(true)
@@ -2123,12 +2126,13 @@ export const FrameView = memo(function FrameView({
   function commentOnFrame() {
     closeElementPopovers()
     /* a frame smaller than the inset keeps the pin on itself, at its middle */
-    setProbe(
-      frameCommentHit(
+    setProbe({
+      ...frameCommentHit(
         Math.min(FRAME_NAME_COMMENT_AT, frame.width / 2),
         Math.min(FRAME_NAME_COMMENT_AT, frame.height / 2),
       ),
-    )
+      mountView: commentMountView(mountUrl),
+    })
     setComposing(true)
   }
 
@@ -2150,10 +2154,10 @@ export const FrameView = memo(function FrameView({
         /* pin to the deepest layer of the mount's tree under the click, with its Kotlin source location;
            a click on no layer comments on the frame at the point */
         const nodes = useStore.getState().mountFrames[frame.id]?.nodes ?? []
-        setProbe(
+        const hit =
           mountCommentHit(scaleMountNodes(nodes, mountFit), { x, y }, frame.width, frame.height) ??
-            frameCommentHit(x, y),
-        )
+          frameCommentHit(x, y)
+        setProbe({ ...hit, mountView: commentMountView(mountUrl) })
         setComposePrefill('')
         setComposing(true)
         return
@@ -3735,9 +3739,10 @@ export const FrameView = memo(function FrameView({
                       >
                         <CommentThread
                           thread={thread}
+                          onOpenVariant={baseMountUrl && viewSource(baseMountUrl) ? openCommentMountView : undefined}
                           onReply={(text, mentions) =>
                             api
-                              .replyComment(c.id, text, mentions)
+                              .replyComment(c.id, text, mentions, commentMountView(mountUrl))
                               .then(() => posthog.capture('element_comment_replied'))
                               .catch((err) => {
                                 /* the wall explains a hit limit; anything else

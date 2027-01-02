@@ -1104,6 +1104,7 @@ export const api = {
       sourceRef?: import('../../shared/types').SourceRef
       /** how it was drawn onto a mount frame: a layer, a rectangle or an arrow */
       annotation?: import('../../shared/types').CommentAnnotation
+      mountView?: string
     },
   ) => req<ElementComment>(`/api/frames/${frameId}/comments`, { method: 'POST', body: JSON.stringify(input) }),
   /** the stable id of the element a positional selector names, stamped into the frame if needed */
@@ -1123,8 +1124,8 @@ export const api = {
   putBridge: (canvasId: string, agentRef: string | null) =>
     req<BridgeInfo>(`/api/canvases/${canvasId}/bridge`, { method: 'PUT', body: JSON.stringify({ agentRef }) }),
   /** `mentions`: the people picked from the @ list, for names several share */
-  replyComment: (commentId: string, text: string, mentions: string[] = []) =>
-    req(`/api/comments/${commentId}/replies`, { method: 'POST', body: JSON.stringify({ text, mentions }) }),
+  replyComment: (commentId: string, text: string, mentions: string[] = [], mountView?: string) =>
+    req(`/api/comments/${commentId}/replies`, { method: 'POST', body: JSON.stringify({ text, mentions, mountView }) }),
   resolveComment: (commentId: string) => req(`/api/comments/${commentId}/resolve`, { method: 'POST' }),
   /** who a comment on this canvas may @mention: owner, members, workspace members */
   canvasPeople: (canvasId: string) => req<CanvasPerson[]>(`/api/canvases/${canvasId}/people`),

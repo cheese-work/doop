@@ -29,7 +29,9 @@ beforeAll(async () => {
 afterAll(() => server?.stop())
 
 /** Join the canvas room and collect everything the server sends after `init`. */
-function listen(client: Client): Promise<{ messages: Record<string, unknown>[]; close(): void }> {
+function listen(
+  client: Client,
+): Promise<{ comments: ElementComment[]; messages: Record<string, unknown>[]; close(): void }> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(`ws://localhost:${server.port}/ws`, { headers: { Cookie: client.header() } })
     const messages: Record<string, unknown>[] = []
@@ -41,7 +43,7 @@ function listen(client: Client): Promise<{ messages: Record<string, unknown>[]; 
       const msg = JSON.parse(String(d))
       if (msg.type === 'init') {
         clearTimeout(timer)
-        resolve({ messages, close: () => ws.close() })
+        resolve({ comments: msg.comments, messages, close: () => ws.close() })
       } else messages.push(msg)
     })
     ws.on('error', reject)
@@ -431,3 +433,39 @@ describe('GET /api/canvases/:id/people', () => {
     expect((await stranger.get(`/api/canvases/${canvasId}/people`)).status).toBeGreaterThanOrEqual(400)
   })
 })
+
+it('keeps each mount comment variant when the server reloads the thread', async () => {
+  const mount = '/api/mounts/apps/shop/main/?screen=Cart'
+  const frame = await (
+    await owner.post(`/api/canvases/${canvasId}/frames`, {
+      name: 'Cart',
+      html: `<meta name="doop-extension-mount" content="${mount}">`,
+    })
+  ).json()
+  const path = `/api/frames/${frame.id}/comments`
+  const unrecognised = await owner.post(path, { text: 'Bad view', x: 4, y: 8, mountView: 'wrong' })
+  expect(unrecognised.status).toBe(400)
+  const root = await (await owner.post(path, { text: 'Compact preview', x: 4, y: 8, mountView: '320.fr' })).json()
+  expect(root).toMatchObject({ mountView: '320.fr' })
+  const reply = await (
+    await owner.post(`/api/comments/${root.id}/replies`, {
+      text: 'Works on the default preview',
+      mountView: 'default',
+    })
+  ).json()
+  expect(reply).toMatchObject({ mountView: 'default' })
+  const legacy = await (await owner.post(path, { text: 'Older client', x: 4, y: 8 })).json()
+  expect(legacy.mountView).toBeUndefined()
+
+  const { dataDir, port } = server
+  await server.stop({ keepData: true })
+  server = await startServer({ RESIDENT_TASK_LIMIT: '0', PORT: String(port) }, dataDir)
+  const room = await listen(owner)
+  room.close()
+  expect(room.comments).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: root.id, mountView: '320.fr', mountSource: { app: 'shop', branch: 'main' } }),
+      expect.objectContaining({ id: reply.id, mountView: 'default', mountSource: { app: 'shop', branch: 'main' } }),
+    ]),
+  )
+}, 70_000)
