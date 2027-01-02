@@ -118,7 +118,8 @@ function servedPath(upstream: URL, base: string, target: string): string | null 
 
 /** A mount's `source.json` names its branch and source files: the server reads it upstream, no client gets it. */
 function isSourceFile(path: string) {
-  return /\/source\.json(\.br|\.gz)?\/*$/i.test(path)
+  // lint.json is an internal build file, like source.json.
+  return /\/(?:source|lint)\.json(\.br|\.gz)?\/*$/i.test(path)
 }
 
 /** 90s for a compile check (Gradle stays silent while it works), 30s for everything else. */

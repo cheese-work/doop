@@ -520,7 +520,7 @@ export function assembleLintResult(
   const scanRan = pageScan.scope !== 'NOT-RUN'
   const skipped = new Set(pageScan.skipped.map((s) => s.frame_id))
   const isUnsupported = (r: Pick<LintRowInput, 'status' | 'reason'>): boolean =>
-    r.status === 'NOT-RUN' && (r.reason?.startsWith('unsupported:') ?? false)
+    r.status === 'NOT-RUN' && /^(unsupported:|not checked:)/.test(r.reason ?? '')
   const pageRulesAt = (i: number): RowPageRules => {
     if (frames[i]!.createdAt === null) return 'NOT-RUN'
     if (isUnsupported(inputs[i]!)) return 'skipped'
