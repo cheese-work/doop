@@ -13,7 +13,7 @@ function opensMountDialog(path: string, source: string) {
   if (path === 'src/components/MountedScreenPicker.tsx') {
     return branchFloatingUi.test(source) || (source.match(/<Modal\b/g)?.length ?? 0) !== 1
   }
-  if (path === 'src/components/MountBranchControl.tsx' && (branchFloatingUi.test(source) || /ui\/modal/i.test(source)))
+  if (path === 'src/components/AddMountPage.tsx' && (branchFloatingUi.test(source) || /ui\/modal/i.test(source)))
     return true
   return mountDialog.test(source) || (mountUi.test(path) && dialog.test(source))
 }
@@ -27,7 +27,7 @@ describe('canvas mount UI stays inline', () => {
   })
 
   it('catches imported, native and ARIA dialogs while allowing an inline control', () => {
-    const path = 'src/components/MountBranchControl.tsx'
+    const path = 'src/components/AddMountPage.tsx'
     expect(opensMountDialog(path, "import { ConfirmDialog as Prompt } from './ui/alert-dialog'")).toBe(true)
     expect(opensMountDialog(path, '<dialog />')).toBe(true)
     expect(opensMountDialog(path, "import { Popover } from './ui/popover'")).toBe(true)

@@ -1,3 +1,4 @@
+import { frameMountSource } from '../../shared/mountPages'
 import { CAPTURE_PREFIX, pasteWebCapture } from '../lib/webCapture'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { canEditOpenCanvas, pickedSelectors, roleOf, useStore, type Viewport } from '../lib/store'
@@ -66,7 +67,6 @@ import { AskBar } from '../components/AskBar'
 import { FindBar, useGoMatches } from '../components/FindBar'
 import { LinkDialog } from '../components/LinkDialog'
 import { FrameHistoryModal } from '../components/FrameHistoryModal'
-import { MountBranchControl } from '../components/MountBranchControl'
 import { MountedScreenPicker } from '../components/MountedScreenPicker'
 import { getIdentity, setName } from '../lib/identity'
 import {
@@ -328,6 +328,11 @@ export function CanvasPage({
   /* ⌘. acts only over the canvas view, outside PresentMode */
   const hideUiActive = canHideUi({ view: 'canvas', presenting: !!presenting })
   const activePageId = useStore((s) => s.activePageId)
+  const mountPages = useMemo(
+    () => !!canvas && (canvas.pages?.some((page) => page.mount) || canvas.frames.some(frameMountSource)),
+    [canvas],
+  )
+
   /* Play starts on the selected frame, or on the page's flow start */
   const playFrom = useMemo(
     () => presentStartFrame(canvas, selectedId, activePageId),
@@ -1154,9 +1159,6 @@ export function CanvasPage({
               }}
             />
           )}
-          <ErrorBoundary>
-            <MountBranchControl canEdit={!readOnly} />
-          </ErrorBoundary>
           <div
             className={cn(
               'min-w-0 max-sm:hidden not-only:shrink-0 not-only:max-w-[26%] not-only:max-md:hidden',
@@ -1592,7 +1594,15 @@ export function CanvasPage({
               </div>
             </SheetContent>
           </Sheet>
-          <Sheet open={showMobileLayers && !uiHidden} onOpenChange={setShowMobileLayers}>
+          {mountPages && showMobileLayers && !uiHidden && (
+            <div
+              aria-label={t('canvas.layers')}
+              className="absolute inset-x-0 top-[104px] z-30 flex max-h-[48svh] flex-col overflow-auto border-b border-line bg-surface"
+            >
+              <LayersPanel onAddFrame={addFrame} surface="inline" onClose={() => setShowMobileLayers(false)} />
+            </div>
+          )}
+          <Sheet open={!mountPages && showMobileLayers && !uiHidden} onOpenChange={setShowMobileLayers}>
             <SheetContent
               side="bottom"
               showCloseButton={false}

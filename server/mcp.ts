@@ -10,7 +10,9 @@ import { SourceRefSchema } from '../shared/comments.ts'
 import { DEFAULT_COMPILE_TOOL_NAME, extraCompileToolNames, registerMountCompileTool } from './mountCompile.ts'
 import { registerMountFormatTool } from './mountFormat.ts'
 import { registerMountSwitchTool } from './mountSwitchTool.ts'
-import { mountNames, otherMountBranch } from '../shared/mountSwitch.ts'
+import { mountNames, mountRef } from '../shared/mountSwitch.ts'
+import { findBranchPage, pageMount, samePageMount } from '../shared/mountPages.ts'
+import { transaction } from './journal.ts'
 import { frameSource, withPageSources, withRepositories } from './mountSource.ts'
 import { mountCopyWarning } from './mountCopy.ts'
 import { fetchMountedApps, MOUNT_FRAME_DEFAULT_SIZE, mountFrameFromInput, verifyMountPublished } from './mountFrames.ts'
@@ -19,7 +21,15 @@ import { createHash } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { db } from './db/index.ts'
 import * as authSchema from './db/auth-schema.ts'
-import { ARCHIVE_PAGE_ID, canvasPages, defaultWritePageId, MAX_CANVAS_NAME, pageFrames } from '../shared/pages.ts'
+import {
+  ARCHIVE_PAGE_ID,
+  canvasPages,
+  defaultWritePageId,
+  framePageId,
+  MAX_CANVAS_NAME,
+  MAX_PAGE_NAME,
+  pageFrames,
+} from '../shared/pages.ts'
 import { normalizePageBackground } from '../shared/pageBackground.ts'
 import { MULTICA_TASK_HEADER, parseMulticaTaskId } from '../shared/pageIssue.ts'
 import { attestPage } from './designAttestations.ts'
@@ -586,7 +596,7 @@ export function buildMcpServer(
   }
 
   const server = new McpServer({ name: 'doop-canvas', version: packageJson.version }, { instructions: INSTRUCTIONS })
-  loadToolTargets(server)
+  loadToolTargets(server, ownerId)
   registerFramePreview(server)
   /* only for a client that shows the card inside the conversation (embedsPreview) */
   const embedsCard = embedsPreview(clientName)
@@ -1831,7 +1841,7 @@ export function buildMcpServer(
         agent_name: agentName,
       },
     },
-    async ({ canvas_id, pageId, name, html, x, y, width, height, fit_to_content, agent_name }) => {
+    async ({ canvas_id, pageId, name, html, x, y, width, height, fit_to_content, non_screen_reason, agent_name }) => {
       const target = canvasFor(canvas_id, 'edit')
       if (!target) return noCanvas(canvas_id)
       if (fit_to_content && !html.trim()) return err(FIT_NEEDS_HTML)
@@ -1847,6 +1857,7 @@ export function buildMcpServer(
           input: { name, pageId: targetPageId, html, x, y, width, height },
           actor,
           inline: 'mcp',
+          mountPolicy: { via: 'mcp', userId: ownerId, reason: non_screen_reason },
           origin: { kind: 'new' },
         })
       } catch (e) {
@@ -2443,7 +2454,7 @@ export function buildMcpServer(
       title: 'Put a mounted screen on a canvas',
       _meta: previewMeta('Mounting the screen…', 'Screen mounted'),
       description:
-        'Create, or update, a frame that shows a hosted app screen live. mountUrl is a same-origin path under /api/mounts/ (take it from list_mounted_apps); anything else is refused. Without frameId a new frame is created each call (default 390x844, auto-placed unless x/y are given), so do not retry a call that succeeded; with frameId that frame is retitled, repointed, moved and resized in place, and its HTML is replaced. screen picks the screen inside the app (adds ?screen=). Fails closed: a mount that is not published (the host answers 404 for its meta.json), a mount host that cannot be reached, or a screen the mount does not list is an error that names the published mounts and screens, and no frame is written.',
+        'Create, or update, a frame that shows a hosted app screen live. mountUrl is a same-origin path under /api/mounts/ (take it from list_mounted_apps); anything else is refused. Inserts from another app or branch use its existing page or append a new one. Without frameId a new frame is created each call (default 390x844, auto-placed unless x/y are given), so do not retry a call that succeeded; with frameId that frame is retitled, repointed, moved and resized in place, and its HTML is replaced. screen picks the screen inside the app (adds ?screen=). Fails closed: a mount that is not published (the host answers 404 for its meta.json), a mount host that cannot be reached, or a screen the mount does not list is an error that names the published mounts and screens, and no frame is written.',
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         canvasId: z.string(),
@@ -2456,10 +2467,7 @@ export function buildMcpServer(
         height: z.number().positive().optional().describe('Default 844'),
         x: z.number().optional(),
         y: z.number().optional(),
-        allowSecondBranch: z
-          .boolean()
-          .optional()
-          .describe('Add this branch beside another branch of the same app already on the page'),
+        allowSecondBranch: z.boolean().optional().describe('Deprecated. Use a separate branch page.'),
         agent_name: agentName.optional(),
       },
     },
@@ -2479,6 +2487,7 @@ export function buildMcpServer(
     }) => {
       const canvas = canvasFor(canvasId, 'edit')
       if (!canvas) return noCanvas(canvasId)
+      if (allowSecondBranch) return err('A branch has its own page. Repeat the insert without allowSecondBranch.')
       const built = mountFrameFromInput({ mountUrl, screen })
       if (!built.ok) return err(built.error)
       /* fail closed (CHE-13350): a mount that is not published, or a screen it does not have, writes nothing */
@@ -2488,34 +2497,48 @@ export function buildMcpServer(
       )
       if (!published.ok) return err(published.error)
       const actor = actorFrom(agent_name)
+      const names = mountNames(built.mountUrl)
       let frame: Frame | undefined
       if (frameId === undefined) {
-        const targetPageId = pageId ?? defaultWritePageId(canvas)
-        if (!targetPageId) return err(NO_OPEN_PAGE)
-        const names = mountNames(built.mountUrl)
-        if (names && !allowSecondBranch) {
-          await store.loadPages(canvasId, [targetPageId])
-          const shown = otherMountBranch(pageFrames(canvas, targetPageId), names.app, names.branch)
-          if (shown)
-            return err(
-              `this page already shows ${names.app} / ${shown}, so no frame was added. Call switch_mount_branch to move those screens to ${names.branch} in place, or pass allowSecondBranch: true to compare both side by side.`,
-            )
-        }
+        const current = await store.loadPages(canvasId, names ? 'all' : [])
+        if (!current) return noCanvas(canvasId)
+        const requested = pageId ?? defaultWritePageId(current)
+        if (!requested) return err(NO_OPEN_PAGE)
         try {
-          frame = actions.createFrame(
-            canvasId,
-            {
-              name: title,
-              pageId: targetPageId,
-              html: built.html,
-              x,
-              y,
-              width: width ?? MOUNT_FRAME_DEFAULT_SIZE.width,
-              height: height ?? MOUNT_FRAME_DEFAULT_SIZE.height,
-            },
-            actor,
-            { kind: 'new' },
-          )
+          frame = transaction(() => {
+            let targetPageId = requested
+            const page = canvasPages(current).find((entry) => entry.id === requested)
+            if (names && page) {
+              const refs = pageFrames(current, requested).flatMap((frame) => mountRef(frame.html) ?? [])
+              const different = page.mount
+                ? !samePageMount(page.mount, names)
+                : refs.some((ref) => !samePageMount(ref, names))
+              if (different) {
+                const target =
+                  findBranchPage(current, names) ??
+                  actions.createCanvasPage(canvasId, `${names.app} / ${names.branch}`.slice(0, MAX_PAGE_NAME), actor, {
+                    kind: 'branch',
+                    ...names,
+                  })?.page
+                if (!target) return undefined
+                targetPageId = target.id
+              }
+            }
+            return actions.createFrame(
+              canvasId,
+              {
+                name: title,
+                pageId: targetPageId,
+                html: built.html,
+                x,
+                y,
+                width: width ?? MOUNT_FRAME_DEFAULT_SIZE.width,
+                height: height ?? MOUNT_FRAME_DEFAULT_SIZE.height,
+              },
+              actor,
+              { kind: 'new' },
+            )
+          })
         } catch (e) {
           return refusalOf(e)
         }
@@ -2523,8 +2546,27 @@ export function buildMcpServer(
       } else {
         const current = store.getFrame(frameId)
         if (!current || current.canvasId !== canvasId) return err(`no frame ${frameId} on canvas ${canvasId}`)
+        const destinationId = pageId ?? framePageId(canvas, current)
+        let writable = canvas
+        let destination = canvasPages(writable).find((page) => page.id === destinationId)
+        if (names && destination && !destination.mount) {
+          await store.loadPages(canvasId, [destinationId])
+          const refreshed = canvasFor(canvasId, 'edit')
+          if (!refreshed) return noCanvas(canvasId)
+          const latest = store.getFrame(frameId)
+          if (!latest || latest.canvasId !== canvasId) return noFrame(frameId)
+          if (pageId === undefined && framePageId(refreshed, latest) !== destinationId) {
+            return err('The frame moved while loading its page. Retry the update.')
+          }
+          writable = refreshed
+          destination = canvasPages(writable).find((page) => page.id === destinationId)
+        }
+        const source = names && destination ? pageMount(writable, destination) : undefined
+        if (source && names && !samePageMount(source, names)) {
+          return err(`This page uses ${source.app} / ${source.branch}. Use its source or choose another page.`)
+        }
         try {
-          const moved = updateFrameMeta(canvas, frameId, { name: title, pageId, x, y, width, height }, actor)
+          const moved = updateFrameMeta(writable, frameId, { name: title, pageId, x, y, width, height }, actor)
           if (!moved.ok) return err(moved.error)
           frame = actions.updateFrame(frameId, { html: built.html }, actor, { replace: true })
         } catch (e) {
@@ -2704,7 +2746,7 @@ export function buildMcpServer(
         agent_name: agentName,
       },
     },
-    async ({ url, canvas_id, agent_name }) => {
+    async ({ url, canvas_id, agent_name, non_screen_reason }) => {
       if (!canvasFor(canvas_id, 'edit')) return noCanvas(canvas_id)
       let normalizedUrl: string
       try {
@@ -2725,6 +2767,7 @@ export function buildMcpServer(
           url: normalizedUrl,
           actor,
           includePreview: true,
+          mountPolicy: { via: 'mcp', userId: ownerId, reason: non_screen_reason, tool: 'import_webpage' },
         })
         if (!frame) return noCanvas(canvas_id)
 
@@ -2821,6 +2864,7 @@ export function buildMcpServer(
           readableCanvases: () =>
             workspaces.canvasesFor(ownerId ?? '').flatMap((meta) => store.getCanvas(meta.id) ?? []),
           userId: ownerId,
+          surface: 'mcp',
         })
         if (!outcome.ok) return err(outcome.error)
         const { data, note, frames } = outcome.result
