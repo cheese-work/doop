@@ -104,7 +104,14 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>) {
       const { signal, dispose } = timedLookupSignal(lifetime.signal, PICTURE_LOOKUP_MS)
       const current = () => {
         const frame = useStore.getState().canvas?.frames.find((f) => f.id === id)
-        return !signal.aborted && frame && detectMountUrl(frame.html) === url && pictureKey(frame, url) === key
+        const registered = useStore.getState().mountFrames[id]?.url
+        return (
+          !signal.aborted &&
+          frame &&
+          (!registered || registered === url) &&
+          detectMountUrl(frame.html) === url &&
+          pictureKey(frame, url) === key
+        )
       }
       const stored = async () => {
         const response = await fetch(`/api/frames/${encodeURIComponent(id)}/mount-picture`, { signal })
@@ -186,6 +193,12 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>) {
       ordered.sort((a, b) => Number(keep.has(b.id)) - Number(keep.has(a.id)))
       for (const frame of ordered) {
         const { id, url } = frame
+        // A page variant can only use pictures drawn by its own live mount.
+        const registered = s.mountFrames[id]?.url
+        if (registered && registered !== url) {
+          if (!getMountSnapshotUrl(id) && !mountMissing(id)) needPicture.add(id)
+          continue
+        }
         const key = pictureKey(frame, url)
         if (!checked.has(key)) {
           hasUncheckedPictures = true
@@ -296,7 +309,11 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>) {
     }
   }, [stage])
   const result = new Set(culled)
-  for (const f of currentPageCanvas()?.frames ?? [])
-    if (detectMountUrl(f.html) && !initialized.has(f.id)) result.add(f.id)
+  const { mountFrames } = useStore.getState()
+  for (const f of currentPageCanvas()?.frames ?? []) {
+    const url = detectMountUrl(f.html)
+    const registered = mountFrames[f.id]?.url
+    if (url && (!registered || registered === url) && !initialized.has(f.id)) result.add(f.id)
+  }
   return { culledFrames: result, picturesPending }
 }

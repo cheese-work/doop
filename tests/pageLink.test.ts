@@ -119,6 +119,12 @@ describe('the query the address bar carries for the open page', () => {
     expect(pageSearch(library, '', 'first')).toBe('?page=first')
   })
 
+  it('keeps the mounted view on its linked page and drops it when switching pages', () => {
+    const search = '?page=second&view=411.fr&panel=layers'
+    expect(pageSearch(canvas(), search, 'second')).toBe(search)
+    expect(pageSearch(canvas(), search, 'first')).toBe('?panel=layers')
+  })
+
   it('round-trips: the query written for a page opens that page', () => {
     for (const subject of [canvas(), canvas({ landingPageId: 'parts' })])
       for (const search of ['', '?page=second', '?frame=draft&element=abc123', '?page=deleted&import=1'])
@@ -131,6 +137,13 @@ describe('a page link', () => {
   it('always names the page', () => {
     expect(pageLink('c', 'first', 'https://doop.test')).toBe('https://doop.test/c/c?page=first')
     expect(pageLink('c', 'c:page1', 'https://doop.test')).toBe('https://doop.test/c/c?page=c%3Apage1')
+  })
+
+  it('includes a valid mounted phone view in the shared link', () => {
+    const origin = 'https://doop.test'
+    expect(pageLink('c', 'first', origin, '411.fr')).toBe(`${origin}/c/c?page=first&view=411.fr`)
+    expect(pageLink('c', 'first', origin, '320.pt-BR.130')).toBe(`${origin}/c/c?page=first&view=320.pt-BR.130`)
+    expect(pageLink('c', 'first', origin, '411.fr&bad')).toBe(`${origin}/c/c?page=first`)
   })
 })
 

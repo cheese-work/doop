@@ -18,7 +18,6 @@ import {
   cancelMountInlineTextEdit,
   commitMountInlineTextEdit,
   computeCanvasScaleCompensation,
-  detectMountUrl,
   emptyMountState,
   findMountNode,
   installMountBridge,
@@ -411,9 +410,8 @@ function usePreviewError(url: string, rev: string, buildId: string | null, enabl
   return { why, latch: () => setLatched((cur) => (cur?.key === key ? cur : { key, why: 'timeout' })) }
 }
 
-/** Keep the store's mount entry in step with the frame's HTML: created synchronously in layout so fast cached iframes never drop mount:ready/mount:tree on canvas switch. */
-export function useMountDetection(frameId: string, html: string): string | null {
-  const url = detectMountUrl(html)
+/** Keep the store's mount entry in step with the preview URL: created synchronously in layout so fast cached iframes never drop mount:ready/mount:tree on canvas switch. */
+export function useMountDetection(frameId: string, url: string | null): void {
   useLayoutEffect(() => {
     installMountBridge()
     installMountFollow()
@@ -425,7 +423,6 @@ export function useMountDetection(frameId: string, html: string): string | null 
     }
     if (current?.url !== url) store.setMountFrame(frameId, emptyMountState(url))
   }, [frameId, url])
-  return url
 }
 
 /** The same budget culling gives out, so hidden frames and other pages' kept pages count against it too (RC-301) */
@@ -762,6 +759,7 @@ export function NeutralMountFrame({
   y,
   width,
   height,
+  viewWidth,
   layoutZoom,
   selected = false,
   hidden = false,
@@ -779,6 +777,7 @@ export function NeutralMountFrame({
   y?: number
   width: number
   height: number
+  viewWidth?: number
   layoutZoom?: number
   selected?: boolean
   /** True when the frame is hidden in the Layers panel: suppresses backdrops. */
@@ -1138,8 +1137,9 @@ export function NeutralMountFrame({
      brings it back to the frame's box. CSS `zoom` scales `left`/`top` too, so the position sits on the wrapper and
      `zoom` on the iframe, never both on one element. */
   const counter = layoutZoom && !isHtmlVectorMount ? counterZoom(layoutZoom) : null
-  const baseW = crop ? Math.round(crop.width * crop.scale) : width
-  const baseH = crop ? Math.round(crop.height * crop.scale) : height
+  const fit = viewWidth ? Math.min(1, width / viewWidth) : 1
+  const baseW = crop ? Math.round(crop.width * crop.scale) : (viewWidth ?? width)
+  const baseH = crop ? Math.round(crop.height * crop.scale) : viewWidth ? Math.ceil(height / fit) : height
   /* a clear on its way (RC-52 P1): the window takes the frame's size now, the wrapper keeps the old crop's place */
   const clearing = Boolean(crop && pendingClear)
   /* RC-249: while a crop is live the window keeps the size the budget granted (null: the crop's own), which holds any
@@ -1240,7 +1240,7 @@ export function NeutralMountFrame({
                     height: crop.height,
                     overflow: 'hidden',
                   }
-                : { width, height }
+                : { width: baseW, height: baseH, zoom: fit === 1 ? undefined : fit }
             }
           />
         )}

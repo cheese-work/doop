@@ -230,7 +230,8 @@ export function captureMountSnapshot(frameId: string, retry = 0): void {
     .then((png): Promise<void> | void => {
       if (png) {
         void keepMountShot(frameId, png, subject, () => key === mountSnapshotKey(frameId))
-        if (build) void build.then((id) => persistBrowserPicture(frameId, png, key, id))
+        if (build && page && !new URL(page.src, location.href).searchParams.has('view'))
+          void build.then((id) => persistBrowserPicture(frameId, png, key, id))
         return setDecodedSnapshot(frameId, png, key, dpr)
       }
       /* RC-290: a page culled or rebuilt meanwhile is asked again when next ready; one that is up and gives no
