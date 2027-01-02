@@ -40,7 +40,10 @@ export function followPageInUrl(canvasId: string): () => void {
 
 export async function copyPageLink(canvasId: string, pageId: string): Promise<void> {
   try {
-    await navigator.clipboard.writeText(pageLink(canvasId, pageId))
+    const { canvas, activePageId } = useStore.getState()
+    const view =
+      canvas?.id === canvasId && activePageId === pageId ? new URLSearchParams(location.search).get('view') : null
+    await navigator.clipboard.writeText(pageLink(canvasId, pageId, location.origin, view))
     useStore.getState().pushNotice(t('panels.pagesLinkCopied'))
   } catch {
     useStore.getState().pushNotice(t('panels.pagesLinkCopyFailed'))

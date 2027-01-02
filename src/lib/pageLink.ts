@@ -2,11 +2,20 @@ import { defaultPageId, framePageId, openingPageId, type LinkedCanvas } from '..
 
 export { defaultPageId, openingPageId }
 
+/** A mounted view in a page link names its width in dp, locale, and optional text size percent. */
+const MOUNT_VIEW = /^[1-9]\d{2,3}\.[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,3}(?:\.(?:[5-9]\d|[12]\d{2}|300))?$/i
+
 /** A page link is `/c/<canvas>?page=<page>`. It always names its page, the
  *  default one too, so it keeps meaning that page when the default moves. */
-export function pageLink(canvasId: string, pageId: string, origin: string = location.origin): string {
+export function pageLink(
+  canvasId: string,
+  pageId: string,
+  origin: string = location.origin,
+  view?: string | null,
+): string {
   const url = new URL(`/c/${encodeURIComponent(canvasId)}`, origin)
   url.searchParams.set('page', pageId)
+  if (view && MOUNT_VIEW.test(view)) url.searchParams.set('view', view)
   return url.href
 }
 
@@ -14,13 +23,17 @@ export function pageLink(canvasId: string, pageId: string, origin: string = loca
  *  `search` changed as little as makes it open that page. The default page
  *  needs no `page`, a frame link on the page is left as it is, and a frame,
  *  element or comment link to somewhere else is dropped, since it would win
- *  over the page on a reload. Every other parameter is kept. */
+ *  over the page on a reload. The mounted view belongs to the linked page.
+ *  Every other parameter is kept. */
 export function pageSearch(canvas: LinkedCanvas, search: string, activePageId: string): string {
   const params = new URLSearchParams(search)
   const frameId = params.get('frame')
   const frame = frameId ? canvas.frames.find((candidate) => candidate.id === frameId) : undefined
   const onLinkedFrame = !!frame && framePageId(canvas, frame) === activePageId
-  if (openingPageId(canvas, search) !== activePageId) params.delete('comment')
+  if (openingPageId(canvas, search) !== activePageId) {
+    params.delete('comment')
+    params.delete('view')
+  }
   if (!onLinkedFrame) {
     params.delete('frame')
     params.delete('element')
