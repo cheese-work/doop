@@ -1,3 +1,4 @@
+import { BranchHistoryProvider, historicalBranchLabel, useBranchHistory } from '../components/BranchHistory'
 import { frameMountSource } from '../../shared/mountPages'
 import { CAPTURE_PREFIX, pasteWebCapture } from '../lib/webCapture'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
@@ -231,19 +232,24 @@ const STARTER_HTML = `<!doctype html>
 </body>
 </html>`
 
-export function CanvasPage({
-  canvasId,
-  guest = false,
-  onSignUp,
-  onSignIn,
-}: {
+interface CanvasPageProps {
   canvasId: string
-  /** a signed-out visitor on a link-shared canvas: view only, no account
-   *  chrome, and a banner asking them to sign up (AccessBanner) */
+  /** A signed-out visitor on a link-shared canvas has view-only access. */
   guest?: boolean
   onSignUp?: () => void
   onSignIn?: () => void
-}) {
+}
+
+export function CanvasPage(props: CanvasPageProps) {
+  const loaded = useStore((s) => s.canvas?.id === props.canvasId)
+  return (
+    <BranchHistoryProvider canvasId={loaded ? props.canvasId : null}>
+      <CanvasPageContent {...props} />
+    </BranchHistoryProvider>
+  )
+}
+
+function CanvasPageContent({ canvasId, guest = false, onSignUp, onSignIn }: CanvasPageProps) {
   const t = useT()
   const canvas = useStore((s) => s.canvas)
   const connected = useStore((s) => s.connected)
@@ -326,6 +332,12 @@ export function CanvasPage({
   /* ⌘. acts only over the canvas view, outside PresentMode */
   const hideUiActive = canHideUi({ view: 'canvas', presenting: !!presenting })
   const activePageId = useStore((s) => s.activePageId)
+  const branchHistory = useBranchHistory()
+  const historical = activePageId ? branchHistory[activePageId] : undefined
+  const emptyHistoricalPage =
+    historical && canvas && activePageId && !pageFrames(canvas, activePageId).some(frameMountSource)
+      ? historicalBranchLabel[historical]
+      : undefined
   const mountPages = useMemo(
     () => !!canvas && (canvas.pages?.some((page) => page.mount) || canvas.frames.some(frameMountSource)),
     [canvas],
@@ -1280,6 +1292,14 @@ export function CanvasPage({
         style={chromeVars}
       >
         {find && find !== 'go' && !presenting && !uiHidden && <FindBar mode={find} {...findProps} step={findStep} />}
+        {emptyHistoricalPage && (
+          <div
+            className="pointer-events-none absolute inset-x-0 top-16 z-10 text-center text-label text-ink-soft"
+            role="status"
+          >
+            {emptyHistoricalPage} · No stored preview available
+          </div>
+        )}
         <Stage
           onAddFrame={addFrame}
           insets={stageInsets}
