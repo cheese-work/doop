@@ -670,6 +670,10 @@ export const api = {
   listGithubConnections: (canvasId: string) => req<GithubConnectionInfo[]>(`/api/canvases/${canvasId}/github`),
   githubBinding: (canvasId: string) =>
     req<{ binding: GithubBinding | null }>(`/api/canvases/${canvasId}/github/binding`),
+  githubBranchHistory: (canvasId: string) =>
+    req<{ pages: Record<string, import('../../shared/types').BranchHistory> }>(
+      `/api/canvases/${canvasId}/github/branch-history`,
+    ),
   githubBuildChoices: (canvasId: string) =>
     req<{ choices: BuildChoices | null }>(`/api/canvases/${canvasId}/github/build-choices`),
   githubBuilds: (canvasId: string) => req<{ jobs: BuildJob[] }>(`/api/canvases/${canvasId}/github/builds`),

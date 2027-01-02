@@ -1,6 +1,7 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { ElementComment, SourceRef } from '../../shared/types'
+import { frameMountSource, pageMountLabel, samePageMount } from '../../shared/mountPages'
 import { colorFor } from '../../shared/types'
 import { formatSourceRef } from '../lib/externalRendererUi'
 import { DEFAULT_ROLE_NAME } from '../../shared/agents'
@@ -435,6 +436,15 @@ export function CommentThread({
      access, and re-running an agent needs edit (the server holds both) */
   const canComment = useStore(canCommentOpenCanvas)
   const canEdit = useStore(canEditOpenCanvas)
+  const root = thread[0]
+  const recorded = root?.mountSource ?? root?.sourceRef?.mountSource
+  const branchStatus = useStore((s) => {
+    const frame = s.canvas?.frames.find(({ id }) => id === root?.frameId)
+    const current = frame && frameMountSource(frame)
+    if (!current) return undefined
+    if (!recorded) return 'unknown'
+    return samePageMount(recorded, current) ? 'current' : 'earlier'
+  })
   const listRef = useRef<HTMLDivElement>(null)
   /* a long conversation opens (and grows) scrolled to its newest message */
   useEffect(() => {
@@ -488,6 +498,12 @@ export function CommentThread({
                   )}
                 </span>
               </div>
+              {i === 0 && (recorded || branchStatus === 'unknown') && (
+                <p className="mt-1 break-words text-caption text-ink-soft">
+                  {branchStatus === 'earlier' && 'Earlier preview · '}
+                  {recorded ? pageMountLabel(recorded) : 'Branch unknown'}
+                </p>
+              )}
               {c.sourceRef && (
                 <div
                   data-testid="comment-thread-source-ref"

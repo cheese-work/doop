@@ -1,3 +1,4 @@
+import { historicalBranchLabel, useBranchHistory } from './BranchHistory'
 import {
   memo,
   useCallback,
@@ -148,6 +149,11 @@ import { DOOP_ATTR } from '../../shared/doopAttrs'
 import { composeFrame, frameSource, useComposedFrame } from '@/lib/frameCompose'
 import { canvasFonts } from '../lib/customFonts'
 import { t as translate, useT } from '../lib/i18n'
+
+function isLinkedPreview(frameId: string): boolean {
+  const link = new URLSearchParams(location.search)
+  return link.get('frame') === frameId && !link.has('comment')
+}
 
 /** ?comment=<rootId> — the link in a comment email. The thread opens once
  *  Stage has selected the linked frame (deselection closes popovers, and on
@@ -581,8 +587,11 @@ export const FrameView = memo(function FrameView({
   const [everEdited, setEverEdited] = useState(false)
   /* a frame that declares a neutral extension mount is that live page, not a doop document */
   const baseMountUrl = detectMountUrl(frame.html)
+  const history = useBranchHistory()
+  const historical = useStore((s) => (s.canvas ? history[framePageId(s.canvas, frame)] : undefined))
   const pageView = useContext(MountPageViewContext)
-  const appliesView = !offPage && !!baseMountUrl && !!pageView?.source && viewSource(baseMountUrl) === pageView.source
+  const appliesView =
+    !historical && !offPage && !!baseMountUrl && !!pageView?.source && viewSource(baseMountUrl) === pageView.source
   const variant = appliesView ? pageView.selected : undefined
   const mountFit = mountViewFit(frame.width, variant?.width)
   const unavailableView = appliesView && !!pageView.requested && !variant
@@ -637,7 +646,14 @@ export const FrameView = memo(function FrameView({
   if (!hidden && lastVisibleMount !== (mounted || focused)) setLastVisibleMount(mounted || focused)
   const keepMount = mounted || focused || (hidden && lastVisibleMount)
   /* eight Wasm mounts must not all boot at once: a frame renders its iframe when it has a boot slot */
-  const mountSlot = useMountBootSlot(frame, !!mountUrl && keepMount, selected, hidden)
+  const linkedPreview = !!mountUrl && selected && isLinkedPreview(frame.id)
+  const hasRecordedBranch = useStore(({ canvas }) => {
+    if (!linkedPreview || !canvas) return false
+    const pageId = framePageId(canvas, frame)
+    return !!canvas.pages?.find((page) => page.id === pageId)?.mount
+  })
+  const unknownLinkedPreview = linkedPreview && !hasRecordedBranch
+  const mountSlot = useMountBootSlot(frame, !!mountUrl && keepMount && !historical, selected, hidden)
   /* RC-290: the frame's picture (its last snapshot, else the server's) stands in while it holds no iframe and covers a
      booting page until it says ready; old pictures stay visible while the current build is captured */
   const snapshotUrl = useSyncExternalStore(subscribeMountSnapshots, () =>
@@ -2302,14 +2318,10 @@ export const FrameView = memo(function FrameView({
       }
     }
   }, [selected, mountUrl, frame.id])
-  const [wasSelected, setWasSelected] = useState(selected)
-  if (wasSelected !== selected) {
-    setWasSelected(selected)
-    if (selected && linkedThread) {
-      /* the emailed thread, now that selection will not close it again */
-      setOpenThread(linkedThread)
-      setLinkedThread(null)
-    }
+  if (selected && linkedThread && comments.some((comment) => comment.id === linkedThread)) {
+    /* Culling can remount a linked frame after Stage has already selected it. */
+    setOpenThread(linkedThread)
+    setLinkedThread(null)
   }
 
   /* the Comments panel asked for one of this frame's pins to open: the
@@ -2560,8 +2572,11 @@ export const FrameView = memo(function FrameView({
     return () => window.removeEventListener('keydown', onKey)
   }, [probe, openThread, parkedDraft]) // oxlint-disable-line react/exhaustive-deps
 
+  const previouslySelected = useRef(selected)
   useEffect(() => {
-    if (!selected) {
+    const deselected = previouslySelected.current && !selected
+    previouslySelected.current = selected
+    if (deselected) {
       /* an unsent annotation note is set aside, not dropped, when another frame is picked: it
          comes back with this frame's selection */
       if (composing && probe?.annotation && composeText.current.trim() !== '') {
@@ -2575,7 +2590,7 @@ export const FrameView = memo(function FrameView({
       }
       const s = useStore.getState()
       if (s.ctxMenu?.frameId === frame.id) s.closeCtxMenu()
-    } else if (parkedDraft && parkedDraft.text.trim() !== '') resumeDraft()
+    } else if (selected && parkedDraft && parkedDraft.text.trim() !== '') resumeDraft()
   }, [selected]) // oxlint-disable-line react-hooks/exhaustive-deps
 
   /* ---- inline text editing ---- */
@@ -3260,6 +3275,7 @@ export const FrameView = memo(function FrameView({
                 )}
                 {!(keepMount && mountSlot) &&
                   !snapshotUrl &&
+                  !historical &&
                   (missing && !compactPreview ? (
                     /* RC-290: no build, or a page that never said ready: say so, never a grey box that looks like loading */
                     <div
@@ -3293,8 +3309,22 @@ export const FrameView = memo(function FrameView({
                       )}
                     </>
                   ))}
+                {(historical || unknownLinkedPreview) && (
+                  <div
+                    className="pointer-events-none absolute inset-x-0 bottom-0 z-[6] bg-surface p-2 text-label text-ink"
+                    role="status"
+                  >
+                    {unknownLinkedPreview && <div>Earlier preview · branch unknown</div>}
+                    {historical && (
+                      <div>
+                        {historicalBranchLabel[historical]} ·{' '}
+                        {snapshotUrl ? 'Last stored preview' : 'No stored preview available'}
+                      </div>
+                    )}
+                  </div>
+                )}
                 <PixelGrid layoutZoom={layoutZoom} />
-                {previewSize !== 'tiny' && stalePicture && (
+                {previewSize !== 'tiny' && stalePicture && !historical && (
                   <Badge
                     data-mount-preview-word
                     className="pointer-events-none absolute bottom-0 left-0 z-[6] origin-bottom-left bg-surface text-label text-warning-ink [transform:scale(calc(1/var(--zoom,1)))]"
@@ -3304,6 +3334,7 @@ export const FrameView = memo(function FrameView({
                 )}
                 {previewSize !== 'tiny' &&
                   !snapshotUrl &&
+                  !historical &&
                   !livePicture &&
                   (compactPreview || (!missing && !(keepMount && mountSlot))) && (
                     <div className="pointer-events-none absolute inset-0 z-[2] grid place-items-center overflow-hidden text-label text-ink">

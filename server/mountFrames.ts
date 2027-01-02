@@ -21,6 +21,7 @@ import { mountRef } from '../shared/mountSwitch.ts'
 import { parseMountViews } from '../shared/mountViews.ts'
 import type { Frame } from '../shared/types.ts'
 import { WriteRefusedError } from './writeRefusal.ts'
+import { evaluateMountLint } from '../shared/mountLint.ts'
 
 /** A phone viewport, the default for a mounted screen. */
 export const MOUNT_FRAME_DEFAULT_SIZE = { width: 390, height: 844 } as const
@@ -238,6 +239,65 @@ export async function readMountSnapshot(
   } catch {
     // Fetch and stream errors can contain upstream URLs; report only the failed step.
     return { failure: `${step} ${signal.aborted ? 'timeout' : 'failed'}` }
+  }
+}
+
+const MOUNT_LINT_MAX_BYTES = 2_000_000
+
+async function readMountLintJson(url: string, fetchImpl: typeof fetch, signal: AbortSignal) {
+  const response = await fetchImpl(url, { headers: { Accept: 'application/json' }, redirect: 'manual', signal })
+  const { body } = response
+  if (response.status !== 200 || Number(response.headers.get('content-length')) > MOUNT_LINT_MAX_BYTES) {
+    await body?.cancel().catch(() => {})
+    return { failure: response.status === 200 ? 'size limit' : `HTTP status ${response.status}` } as const
+  }
+  if (!body) return { failure: 'missing response body' } as const
+
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for await (const chunk of body) {
+    size += chunk.byteLength
+    if (size > MOUNT_LINT_MAX_BYTES) return { failure: 'size limit' } as const
+    chunks.push(chunk)
+  }
+  try {
+    const json: unknown = JSON.parse(Buffer.concat(chunks, size).toString('utf8'))
+    return { json } as const
+  } catch {
+    return { failure: 'invalid JSON' } as const
+  }
+}
+
+/** Read the internal check result for the screen, via the configured upstream only. */
+export async function readMountLint(options: ProbeOptions, mountUrl: string, signal: AbortSignal) {
+  const notChecked = (reason: string) => ({
+    status: 'NOT-RUN' as const,
+    reason: `not checked: ${reason}`,
+    findings: [],
+  })
+  const upstream = options.upstreamUrl?.trim()
+  if (!upstream || !isSafeMountPath(mountUrl)) return notChecked('mount unavailable')
+  const { pathname, searchParams } = new URL(mountUrl, 'http://localhost')
+  const isHtml = pathname.endsWith('.html')
+  const dir = isHtml ? pathname.slice(0, pathname.lastIndexOf('/') + 1) : pathname
+  const screen =
+    searchParams.get('screen') ||
+    searchParams.get('preview') ||
+    (isHtml ? pathname.slice(pathname.lastIndexOf('/') + 1, -5) : '')
+  if (!screen || searchParams.get('component') || searchParams.has('view')) {
+    return notChecked('mount screen unavailable')
+  }
+
+  const fetchImpl = options.fetchImpl ?? fetch
+  const fetchSignal = AbortSignal.any([signal, AbortSignal.timeout(options.timeoutMs)])
+  try {
+    const metadata = await readMountLintJson(mountFileUrl(upstream, dir, 'meta.json'), fetchImpl, fetchSignal)
+    if ('failure' in metadata) return notChecked(`meta.json: ${metadata.failure}`)
+    const lint = await readMountLintJson(mountFileUrl(upstream, dir, 'lint.json'), fetchImpl, fetchSignal)
+    if ('failure' in lint) return notChecked(`lint.json: ${lint.failure}`)
+    return evaluateMountLint(metadata.json, screen, lint.json)
+  } catch {
+    return notChecked(fetchSignal.aborted ? 'mount check timed out or was cancelled' : 'mount check read failed')
   }
 }
 

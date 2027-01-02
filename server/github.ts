@@ -6,8 +6,11 @@ import { sanitizeSnapshotHtml } from './ingest.ts'
 import * as githubApp from './githubApp.ts'
 import * as screenBuilds from './screenBuilds.ts'
 import { env } from './env.ts'
+import { mountSlug } from '../shared/mountApps.ts'
+import { pageMount } from '../shared/mountPages.ts'
+import { ARCHIVE_PAGE_ID, canvasPages } from '../shared/pages.ts'
 import type { BuildChoices } from '../shared/mountApps.ts'
-import type { Frame } from '../shared/types.ts'
+import type { BranchHistory, Canvas, Frame } from '../shared/types.ts'
 import { branchCandidates, parseRepoRef } from '../shared/githubRepo.ts'
 import { placeInHead } from '../shared/htmlSlots.ts'
 
@@ -429,6 +432,54 @@ export async function buildChoices(canvasId: string): Promise<BuildChoices | nul
     ...(!pulls.ok && { pullsError: 'The GitHub connection may not read pull requests.' }),
     builderConnected: screenBuilder() !== null,
   }
+}
+
+/** Historical status requires evidence of a ref in the connected repository. */
+export async function branchHistory(canvas: Canvas): Promise<Record<string, BranchHistory>> {
+  const candidates = canvasPages(canvas).flatMap((page) => {
+    if (page.id === ARCHIVE_PAGE_ID) return []
+    const source = pageMount(canvas, page)
+    return source ? [{ id: page.id, ...source }] : []
+  })
+  if (!candidates.length) return {}
+  const [conn] = await listConnections(canvas.id)
+  if (!conn) return {}
+  const [owner, name] = conn.repo.split('/')
+  if (!owner || !name) return {}
+  const app = mountSlug(name)
+  const relevant = candidates.filter((page) => app === page.app || app.startsWith(`${page.app}-`))
+  if (!relevant.length) return {}
+  const auth = await connectionAuth(conn)
+  const builtBranches = new Set(screenBuilds.buildJobs(conn.repo).map(({ branch }) => branch))
+  const statusByBranch = new Map<string, BranchHistory>()
+  const branches = [...new Set(relevant.map((page) => page.branch))]
+  for (let start = 0; start < branches.length; start += 4) {
+    await Promise.all(
+      branches.slice(start, start + 4).map(async (branch) => {
+        const query = new URLSearchParams({ state: 'closed', head: `${owner}:${branch}`, per_page: '100' })
+        const pulls = await gh(auth, `/repos/${conn.repo}/pulls?${query}`)
+        if (!pulls.ok) return
+        const closed = ((await pulls.json()) as (PullItem & { merged_at: string | null })[]).filter(
+          (pull) => pull.head.ref === branch && pull.head.repo?.full_name.toLowerCase() === conn.repo.toLowerCase(),
+        )
+        if (!closed.length && !builtBranches.has(branch)) return
+        const ref = await gh(auth, `/repos/${conn.repo}/branches/${encodeURIComponent(branch)}`)
+        if (ref.status === 404) {
+          statusByBranch.set(branch, closed.some((pull) => pull.merged_at) ? 'merged' : 'deleted')
+        } else if (ref.ok) {
+          const tip = (await ref.json()) as BranchItem
+          if (closed.some((pull) => pull.merged_at && pull.head.sha === tip.commit.sha))
+            statusByBranch.set(branch, 'merged')
+        }
+      }),
+    )
+  }
+  return Object.fromEntries(
+    relevant.flatMap(({ id, branch }) => {
+      const status = statusByBranch.get(branch)
+      return status ? [[id, status]] : []
+    }),
+  )
 }
 
 /* ------------------------------------------------------------------ */
