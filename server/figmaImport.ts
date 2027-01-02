@@ -2,6 +2,15 @@ import { and, eq } from 'drizzle-orm'
 import express from 'express'
 import { nanoid } from 'nanoid'
 import { z } from 'zod'
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { defaultPageId, pageFrames } from '../shared/pages.ts'
+import type { Actor, Canvas } from '../shared/types.ts'
+import { resolveActor } from './actions.ts'
+import { createAsset, fetchRemote, sniffMime } from './assets.ts'
+import { runImportWrite } from './canvasWrites.ts'
+import { importedPageSource } from './importer.ts'
+import { checkpoint, transaction } from './journal.ts'
+import { store } from './store.ts'
 import { db } from './db/index.ts'
 import { integrations } from './db/schema.ts'
 import type { ServerExtension } from './extensions.ts'
@@ -65,21 +74,21 @@ async function connect(userId: string, token: string) {
     .onConflictDoUpdate({ target: [integrations.userId, integrations.provider], set: values })
 }
 
-type Node = { id: string; name: string; type: string; visible?: boolean; children?: Node[] }
 const containers = new Set(['DOCUMENT', 'CANVAS', 'SECTION'])
 const frames = new Set(['FRAME', 'INSTANCE', 'COMPONENT', 'COMPONENT_SET'])
-const visible = (node: Node) => node.visible !== false
+const visible = (node: Layer) => node.visible !== false
 
-function collect(nodes: Node[]): Node[] {
+function collect(nodes: Layer[]): Layer[] {
   return nodes.filter(visible).flatMap((node) => (containers.has(node.type) ? collect(node.children ?? []) : [node]))
 }
 
+const figmaNodeId = /^\d{1,15}:\d{1,15}$/
 function figmaLink(raw: string) {
   const match = raw.match(/^https:\/\/(?:www\.)?figma\.com\/(?:design|file)\/([a-zA-Z0-9]{1,128})(?:[/?#]|$)/)
   if (!match?.[1]) throw new FigmaError('Paste a Figma Design link.', 400)
-  const node = new URL(raw).searchParams.get('node-id')
-  if (node && !/^\d{1,15}[:-]\d{1,15}$/.test(node)) throw new FigmaError('Invalid Figma node ID.', 400)
-  return { key: match[1], node: node?.replace('-', ':') }
+  const node = new URL(raw).searchParams.get('node-id')?.replace('-', ':')
+  if (node && !figmaNodeId.test(node)) throw new FigmaError('Invalid Figma node ID.', 400)
+  return { key: match[1], node }
 }
 
 async function figmaReader(userId: string) {
@@ -111,19 +120,280 @@ async function figmaReader(userId: string) {
   }
 }
 
-async function listFrames(url: string, userId: string) {
-  const { key, node } = figmaLink(url)
-  const read = await figmaReader(userId)
-  const roots = node
-    ? Object.values(
-        (await read<{ nodes: Record<string, { document: Node } | null> }>(`files/${key}/nodes?ids=${node}`)).nodes,
-      ).flatMap((entry) => (entry ? [entry.document] : []))
-    : [(await read<{ document: Node }>(`files/${key}`)).document]
-  return {
-    frames: collect(roots)
-      .filter((layer) => frames.has(layer.type))
-      .map(({ id, name }) => ({ id, name })),
+const shapeTypes = new Set(['VECTOR', 'BOOLEAN_OPERATION', 'ELLIPSE', 'STAR', 'REGULAR_POLYGON', 'LINE'])
+type Paint = {
+  type: string
+  visible?: boolean
+  opacity?: number
+  blendMode?: string
+  color?: { r: number; g: number; b: number; a?: number }
+}
+type Bounds = { x: number; y: number; width: number; height: number }
+const alignment = {
+  MIN: 'flex-start',
+  CENTER: 'center',
+  MAX: 'flex-end',
+  SPACE_BETWEEN: 'space-between',
+  BASELINE: 'baseline',
+} as const
+const textAlignment = { LEFT: 'left', CENTER: 'center', RIGHT: 'right', JUSTIFIED: 'justify' } as const
+type Geometry = { path: string; windingRule?: string }
+type Layer = {
+  id: string
+  name: string
+  type: string
+  visible?: boolean
+  children?: Layer[]
+  absoluteBoundingBox?: Bounds
+  absoluteRenderBounds?: Bounds | null
+  primaryAxisAlignItems?: keyof typeof alignment
+  counterAxisAlignItems?: keyof typeof alignment
+  layoutMode?: 'HORIZONTAL' | 'VERTICAL' | 'NONE' | 'GRID'
+  layoutWrap?: string
+  layoutPositioning?: string
+  itemSpacing?: number
+  paddingTop?: number
+  paddingRight?: number
+  paddingBottom?: number
+  paddingLeft?: number
+  characters?: string
+  characterStyleOverrides?: number[]
+  lineTypes?: ('NONE' | 'ORDERED' | 'UNORDERED')[]
+  style?: {
+    fontFamily?: string
+    fontSize?: number
+    fontWeight?: number
+    italic?: boolean
+    textAlignHorizontal?: keyof typeof textAlignment
+    textAlignVertical?: string
+    textDecoration?: string
+    textCase?: string
+    lineHeightPx?: number
+    letterSpacing?: number
+    paragraphSpacing?: number
+    paragraphIndent?: number
+    maxLines?: number | null
+    textTruncation?: string
   }
+  blendMode?: string
+  rotation?: number
+  relativeTransform?: [[number, number, number], [number, number, number]]
+  effects?: { visible?: boolean }[]
+  opacity?: number
+  rectangleCornerRadii?: number[]
+  fills?: Paint[]
+  strokes?: Paint[]
+  fillGeometry?: Geometry[]
+  strokeGeometry?: Geometry[]
+  cornerRadius?: number
+  clipsContent?: boolean
+  isMask?: boolean
+}
+
+const visiblePaints = (paints?: Paint[]) =>
+  Array.isArray(paints) ? paints.filter((paint) => paint.visible !== false) : []
+const color = (paints?: Paint[]) => {
+  const paint = visiblePaints(paints)[0]
+  const c = paint?.color
+  return c ? `rgb(${c.r * 255} ${c.g * 255} ${c.b * 255} / ${(c.a ?? 1) * (paint.opacity ?? 1)})` : 'transparent'
+}
+const px = (n = 0) => `${Number(n)}px`
+const escape = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;')
+const flex = (layer?: Layer) => layer?.layoutMode === 'HORIZONTAL' || layer?.layoutMode === 'VERTICAL'
+const customBlend = (mode = 'NORMAL') => mode !== 'NORMAL' && mode !== 'PASS_THROUGH'
+
+function needsImage(layer: Layer) {
+  if (layer.children?.some((child) => visible(child) && child.isMask) || layer.layoutMode === 'GRID') return true
+  if (layer.layoutWrap === 'WRAP' || customBlend(layer.blendMode) || layer.rotation) return true
+  if (layer.relativeTransform) {
+    const [[scaleX, skewX], [skewY, scaleY]] = layer.relativeTransform
+    // Translation is already accounted for by absoluteBoundingBox.
+    if (Math.abs(skewX) > 1e-6 || Math.abs(skewY) > 1e-6 || scaleX < 0 || scaleY < 0) return true
+  }
+  if (layer.type === 'TEXT') {
+    const {
+      textAlignVertical = 'TOP',
+      textDecoration = 'NONE',
+      textCase = 'ORIGINAL',
+      paragraphSpacing,
+      paragraphIndent,
+      maxLines,
+      textTruncation,
+    } = layer.style ?? {}
+    if (textAlignVertical !== 'TOP' || textDecoration !== 'NONE' || textCase !== 'ORIGINAL') return true
+    if (paragraphSpacing || paragraphIndent || (maxLines ?? 0) > 0 || textTruncation === 'ENDING') return true
+    if (layer.lineTypes?.some((type) => type !== 'NONE')) return true
+    if (layer.characterStyleOverrides?.some((id) => id !== 0)) return true
+  }
+  if (layer.effects?.some((effect) => effect.visible !== false)) return true
+  const fills = visiblePaints(layer.fills)
+  const strokes = visiblePaints(layer.strokes)
+  if (
+    fills.length > 1 ||
+    strokes.length > 1 ||
+    [...fills, ...strokes].some((paint) => paint.type !== 'SOLID' || customBlend(paint.blendMode))
+  )
+    return true
+  if (shapeTypes.has(layer.type)) {
+    const box = layer.absoluteBoundingBox
+    return (
+      !box?.width ||
+      !box.height ||
+      (strokes.length > 0 && !layer.strokeGeometry?.length) ||
+      (!layer.fillGeometry?.length && !layer.strokeGeometry?.length)
+    )
+  }
+  return strokes.length > 0 || (!frames.has(layer.type) && !['TEXT', 'GROUP', 'RECTANGLE'].includes(layer.type))
+}
+
+// Flex layout and geometry-to-SVG adapted from Vyacheslav Scherbinin (gentslava), doop-design/doop#1174.
+function render(layer: Layer, images: Map<string, string>, parent?: Layer): string {
+  const { x, y, width, height } = layer.absoluteBoundingBox ?? { x: 0, y: 0, width: 1, height: 1 }
+  const box = parent?.absoluteBoundingBox
+  const image = images.get(layer.id)
+  const css = [`width:${px(width)};height:${px(height)};flex:none;box-sizing:border-box`]
+  css.push(
+    box && (!flex(parent) || layer.layoutPositioning === 'ABSOLUTE')
+      ? `position:absolute;left:${px(x - box.x)};top:${px(y - box.y)}`
+      : 'position:relative',
+  )
+  if (!image && flex(layer)) {
+    const padding = [layer.paddingTop, layer.paddingRight, layer.paddingBottom, layer.paddingLeft].map(px).join(' ')
+    css.push(
+      `display:flex;flex-direction:${layer.layoutMode === 'HORIZONTAL' ? 'row' : 'column'};gap:${px(layer.itemSpacing)};padding:${padding}`,
+    )
+    css.push(
+      `justify-content:${alignment[layer.primaryAxisAlignItems ?? 'MIN']};align-items:${alignment[layer.counterAxisAlignItems ?? 'MIN']}`,
+    )
+  }
+  if (!image && layer.clipsContent) css.push('overflow:hidden')
+  if (!image && layer.opacity !== undefined) css.push(`opacity:${Number(layer.opacity)}`)
+  const font = layer.style?.fontFamily?.replace(/[^\p{L}\p{N} _-]/gu, '') || 'sans-serif'
+  let content: string
+  if (image) {
+    // Figma's render can extend beyond the layout box (e.g. shadows and horizontal lines).
+    const bounds = layer.absoluteRenderBounds ?? { x, y, width, height }
+    const size = `width:${bounds.width ? px(bounds.width) : 'auto'};height:${bounds.height ? px(bounds.height) : 'auto'}`
+    content = `<img src="${image}" alt="${escape(layer.name)}" style="position:absolute;max-width:none;left:${px(bounds.x - x)};top:${px(bounds.y - y)};${size}"/>`
+  } else if (layer.type === 'TEXT') {
+    css.push(
+      `white-space:pre-wrap;color:${color(layer.fills)};font-family:${font};font-size:${px(layer.style?.fontSize ?? 16)};font-weight:${Number(layer.style?.fontWeight ?? 400)}`,
+    )
+    if (layer.style?.italic) css.push('font-style:italic')
+    if (layer.style?.textAlignHorizontal) css.push(`text-align:${textAlignment[layer.style.textAlignHorizontal]}`)
+    const { lineHeightPx, letterSpacing } = layer.style ?? {}
+    if (lineHeightPx !== undefined && Number.isFinite(lineHeightPx) && lineHeightPx >= 0)
+      css.push(`line-height:${px(lineHeightPx)}`)
+    if (letterSpacing !== undefined && Number.isFinite(letterSpacing)) css.push(`letter-spacing:${px(letterSpacing)}`)
+    content = escape(layer.characters ?? '')
+  } else if (shapeTypes.has(layer.type)) {
+    const paths = (geometry: Geometry[] | undefined, paint: Paint[] | undefined) =>
+      (geometry ?? [])
+        .map(
+          ({ path, windingRule }) =>
+            `<path d="${escape(path)}" fill="${color(paint)}" fill-rule="${windingRule === 'EVENODD' ? 'evenodd' : 'nonzero'}"/>`,
+        )
+        .join('')
+    content = `<svg width="100%" height="100%" viewBox="0 0 ${Number(width)} ${Number(height)}">${paths(layer.fillGeometry, layer.fills)}${paths(layer.strokeGeometry, layer.strokes)}</svg>`
+  } else {
+    const radii = layer.rectangleCornerRadii?.map(px).join(' ') || px(layer.cornerRadius)
+    css.push(`background:${color(layer.fills)};border-radius:${radii}`)
+    content = (layer.children ?? [])
+      .filter(visible)
+      .map((child) => render(child, images, layer))
+      .join('')
+  }
+  return `<div ${DOOP_ATTR.name}="${escape(layer.name)}" style="${escape(css.join(';'))}">${content}</div>`
+}
+const maxFrames = 25
+const inputs = {
+  url: z.string().max(2048),
+  frame_ids: z.array(z.string().regex(figmaNodeId)).min(1).max(maxFrames).optional(),
+}
+const browserInput = z.object({ ...inputs, pageId: z.string().optional() })
+const imageHosts = new Set([
+  'figma-alpha-api.s3.us-west-2.amazonaws.com',
+  'figma-alpha.s3.us-west-2.amazonaws.com',
+  's3-alpha-sig.figma.com',
+  's3-alpha.figma.com',
+])
+
+async function importFrames(input: z.infer<typeof browserInput>, canvas: Canvas, userId: string, actor: Actor) {
+  const { key, node } = figmaLink(input.url)
+  checkpoint()
+  const read = await figmaReader(userId)
+  const ids = [...new Set(input.frame_ids ?? (node ? [node] : []))]
+  const pageId = input.pageId ?? defaultPageId(canvas)
+  const roots = ids.length
+    ? Object.values(
+        (
+          await read<{ nodes: Record<string, { document: Layer } | null> }>(
+            `files/${key}/nodes?ids=${ids.join(',')}&geometry=paths`,
+          )
+        ).nodes,
+      ).flatMap((entry) => (entry ? [entry.document] : []))
+    : [(await read<{ document: Layer }>(`files/${key}`)).document]
+  const chosen = [
+    ...new Map(
+      collect(roots)
+        .filter((layer) => frames.has(layer.type))
+        .map((layer) => [layer.id, layer]),
+    ).values(),
+  ]
+  if (!ids.length) return { frames: chosen.map(({ id, name }) => ({ id, name })) }
+  if (roots.length !== ids.length) throw new FigmaError('Check the link and selected Figma frames.', 404)
+  const loaded = await store.loadPages(canvas.id, [pageId])
+  if (!loaded) throw new FigmaError('Canvas is unavailable.', 404)
+  const sourceUrl = (id: string) => `https://www.figma.com/design/${key}?node-id=${id}`
+  const exists = (layer: Layer) =>
+    pageFrames(loaded, pageId).some((frame) => importedPageSource(frame.html) === sourceUrl(layer.id))
+  const pending = chosen.filter((layer) => !exists(layer))
+  if (chosen.length > maxFrames)
+    return { frames: pending.map(({ id, name }) => ({ id, name })), skipped: chosen.length - pending.length }
+  const fallbacks = (layers: Layer[]): Layer[] =>
+    layers.filter(visible).flatMap((layer) => (needsImage(layer) ? [layer] : fallbacks(layer.children ?? [])))
+  const raster = [...new Map(fallbacks(pending).map((layer) => [layer.id, layer])).values()]
+  const images = new Map<string, string>()
+  for (let offset = 0; offset < raster.length; offset += 100) {
+    const batch = raster.slice(offset, offset + 100)
+    const result = await read<{ images: Record<string, string | null> }>(
+      `images/${key}?format=png&ids=${encodeURIComponent(batch.map(({ id }) => id).join(','))}`,
+    )
+    for (const { id, name } of batch) {
+      const image = URL.parse(result.images[id] ?? '')
+      if (
+        !image ||
+        image.protocol !== 'https:' ||
+        !imageHosts.has(image.hostname) ||
+        image.username ||
+        image.password ||
+        image.port
+      )
+        throw new FigmaError(`Figma did not render “${name}”.`, 422)
+      const bytes = await fetchRemote(image.href, undefined, { followRedirects: false })
+      if (sniffMime(bytes) !== 'image/png') throw new FigmaError(`Figma did not return a PNG for “${name}”.`, 422)
+      const saved = await createAsset(bytes, { canvasId: canvas.id, ownerId: userId, uploadedBy: actor.name })
+      images.set(id, `/a/${saved.id}.${saved.ext}`)
+      checkpoint()
+    }
+  }
+  const imported = []
+  await store.loadPages(canvas.id, [pageId])
+  for (const layer of pending) {
+    if (exists(layer)) continue
+    const html = `<!doctype html><html><head><meta name="doop-import-source" content="${encodeURIComponent(sourceUrl(layer.id))}"><style>body{margin:0}</style></head><body>${render(layer, images)}</body></html>`
+    const { width, height } = layer.absoluteBoundingBox ?? {}
+    const frame = await runImportWrite('Figma import', canvas.id, {
+      type: 'create-frame',
+      origin: { kind: 'new' },
+      actor,
+      userId,
+      input: { name: layer.name.slice(0, 80), pageId, width, height, html },
+    })
+    if (!frame) throw new Error('Canvas is unavailable.')
+    imported.push({ id: frame.id, name: frame.name, figma_id: layer.id })
+  }
+  return { imported, skipped: chosen.length - imported.length, fallbacks: raster.map(({ id, name }) => ({ id, name })) }
 }
 
 const message = (error: unknown) =>
@@ -160,20 +430,47 @@ export const figmaExtension: ServerExtension = {
     })
     return router
   },
-  canvasRouter: ({ requireCanvas, takeImportSlot }) => {
+  canvasRouter: ({ requireCanvas, takeImportSlot, undoRequest }) => {
     const router = express.Router({ mergeParams: true })
     router.post<{ id: string }>('/', async (req, res) => {
-      if (!requireCanvas(req, res, req.params.id, 'edit')) return
-      if (!req.user) return res.status(401).json({ error: 'Sign in to open a Figma file.' })
-      const url = z.string().max(2048).safeParse(req.body?.url)
-      if (!url.success) return res.status(400).json({ error: 'Paste a Figma Design link.' })
+      if (!req.user) return res.status(401).json({ error: 'Sign in to import from Figma.' })
+      const canvas = requireCanvas(req, res, req.params.id, 'edit')
+      if (!canvas) return
+      const input = browserInput.safeParse(req.body)
+      if (!input.success) return res.status(400).json({ error: 'Paste a Figma Design link.' })
       if (!takeImportSlot(req.user.id)) return res.status(429).json({ error: 'Import rate limit. Wait a minute.' })
       try {
-        res.json(await listFrames(url.data, req.user.id))
+        const actor = resolveActor({ name: req.user.name, kind: 'user' })
+        res.json(await importFrames(input.data, canvas, req.user.id, actor))
       } catch (error) {
+        undoRequest(res)
         return replyError(res, error)
       }
     })
     return router
+  },
+  registerMcpTools: (server, { ownerId, ...helpers }) => {
+    server.registerTool(
+      'import_figma',
+      {
+        title: 'Import Figma frames',
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+        description:
+          'Import editable frames from a Figma Design link. A whole-file link or a page with more than 25 frames lists the frames. Choose up to 25 frame_ids to import. Connect Figma in Integrations first.',
+        inputSchema: { ...inputs, canvas_id: z.string(), agent_name: helpers.agentName },
+      },
+      async ({ canvas_id, agent_name, ...input }) => {
+        const canvas = helpers.canvasFor(canvas_id, 'edit')
+        if (!canvas) return helpers.noCanvas(canvas_id)
+        if (!ownerId) return helpers.err('Sign in to import from Figma.')
+        if (!helpers.takeImportSlot(ownerId)) return helpers.err('Import rate limit. Wait a minute.')
+        try {
+          const actor = helpers.actorFrom(agent_name)
+          return helpers.text(await transaction(() => importFrames(input, canvas, ownerId, actor)))
+        } catch (error) {
+          return helpers.err(message(error))
+        }
+      },
+    )
   },
 }

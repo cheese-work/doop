@@ -1,12 +1,20 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { buildMcpServer } from '../server/mcp.ts'
+import { store } from '../server/store.ts'
 import { randomBytes } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
 import express from 'express'
+import sharp from 'sharp'
+import * as publicUrl from '../server/publicUrl.ts'
+import { getAsset } from '../server/assets.ts'
 import { sql } from 'drizzle-orm'
 import type { drizzle } from 'drizzle-orm/pglite'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { db } from '../server/db/index.ts'
 import { figmaExtension } from '../server/figmaImport.ts'
 import { integrationsRouter } from '../server/integrations.ts'
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 import type { Canvas } from '../shared/types.ts'
 
 vi.mock('../server/db/index.ts', async () => {
@@ -15,7 +23,7 @@ vi.mock('../server/db/index.ts', async () => {
   return { db: connect(new PGlite()) }
 })
 
-const canvas = { id: 'figma-test-canvas' } as Canvas
+let canvas: Canvas
 const link = 'https://www.figma.com/design/NeutralFixture/Demo'
 const api = 'https://api.figma.com/v1/'
 const owner = 'figma-owner'
@@ -45,6 +53,7 @@ beforeAll(async () => {
   const { migrate } = await import('drizzle-orm/pglite/migrator')
   await migrate(db as unknown as ReturnType<typeof drizzle>, { migrationsFolder: 'server/db/migrations' })
 
+  canvas = store.createCanvas('Figma import fixture', owner)
   const app = express()
   app.use(express.json(), (req, _res, next) => {
     const id = req.get('X-Test-User') ?? owner
@@ -74,6 +83,7 @@ beforeAll(async () => {
 }, 30_000)
 
 afterEach(async () => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   await db.execute(sql`DELETE FROM integrations WHERE provider = 'figma'`)
 })
@@ -91,6 +101,40 @@ function provider(status = 200, tokenStatus = 200) {
   const fetchMock = vi.fn(async (url: string) => {
     if (url === api + 'me') return Response.json({ id: 'fixture-owner' }, { status: tokenStatus })
     if (url === api + 'files/NeutralFixture') return Response.json(sample, { status, headers: { 'Retry-After': '64' } })
+    if (url === api + 'files/NeutralFixture/nodes?ids=1:2&geometry=paths')
+      return Response.json({
+        nodes: {
+          '1:2': {
+            document: {
+              id: '1:2',
+              name: 'Example screen',
+              type: 'FRAME',
+              layoutMode: 'VERTICAL',
+              absoluteBoundingBox: { x: 0, y: 0, width: 320, height: 480 },
+              children: [
+                {
+                  id: '1:4',
+                  name: 'Label',
+                  type: 'TEXT',
+                  characters: 'Editable & safe',
+                  style: { italic: true, textAlignHorizontal: 'CENTER' },
+                  opacity: 0.5,
+                  fills: [{ type: 'SOLID', color: { r: 0, g: 0, b: 0, a: 0.5 }, opacity: 0.2 }],
+                  absoluteBoundingBox: { x: 0, y: 0, width: 200, height: 24 },
+                },
+                {
+                  id: '1:5',
+                  name: 'Icon',
+                  type: 'VECTOR',
+                  fills: [{ type: 'SOLID', color: { r: 0, g: 0, b: 0 } }],
+                  fillGeometry: [{ path: 'M0 0H20V20Z' }],
+                  absoluteBoundingBox: { x: 0, y: 24, width: 20, height: 20 },
+                },
+              ],
+            },
+          },
+        },
+      })
     throw new Error('Unexpected provider request')
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -133,6 +177,254 @@ describe('Figma connection and frame browser', () => {
     expect(await denied.json()).toMatchObject({ recovery: 'reconnect' })
     const result = await request('/api/integrations')
     expect(await result.json()).toMatchObject({ figma: { connected: true, refused: true } })
+  })
+
+  it('rejects MCP import for a caller with view-only access', async () => {
+    const fetchMock = provider()
+    const sharedCanvas = store.createCanvas('View-only Figma fixture', collaborator)
+    sharedCanvas.linkAccess = 'view'
+    await connect()
+    fetchMock.mockClear()
+    const client = new Client({ name: 'figma-viewer-test', version: '1.0.0' })
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await buildMcpServer('Figma viewer', owner).connect(b)
+    await client.connect(a)
+    try {
+      const target = { canvas_id: sharedCanvas.id, agent_name: 'Fixture agent' }
+      expect((await client.callTool({ name: 'get_canvas', arguments: target })).isError).toBeFalsy()
+      const result = await client.callTool({ name: 'import_figma', arguments: { ...target, url: link } })
+      expect(result.isError).toBe(true)
+      expect(result.content).toEqual([expect.objectContaining({ text: expect.stringContaining('accessible') })])
+      expect(fetchMock).not.toHaveBeenCalled()
+    } finally {
+      await client.close()
+    }
+  })
+
+  it('imports editable HTML over MCP and skips a retry from the browser', async () => {
+    provider()
+    await connect()
+    const client = new Client({ name: 'figma-test', version: '1.0.0' })
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await buildMcpServer('Figma owner', owner).connect(b)
+    await client.connect(a)
+    try {
+      const result = await client.callTool({
+        name: 'import_figma',
+        arguments: { canvas_id: canvas.id, agent_name: 'Fixture agent', url: link, frame_ids: ['1:2'] },
+      })
+      expect(result.isError).toBeFalsy()
+      const rows = await store.load(canvas.id)
+      const example = rows?.frames.find((frame) => frame.name === 'Example screen')
+      expect(example?.html).toContain('display:flex')
+      expect(example?.html).toContain('Editable &amp; safe')
+      expect(example?.html).toContain('color:rgb(0 0 0 / 0.1)')
+      expect(example?.html).toContain('opacity:0.5')
+      expect(example?.html).toContain('font-style:italic;text-align:center')
+      expect(example?.html).toContain('<svg')
+      expect(example?.html).toContain('d="M0 0H20V20Z" fill="rgb(0 0 0 / 1)"')
+      const retried = await request(`/api/canvases/${canvas.id}/figma`, owner, { url: link + '?node-id=1-2' })
+      expect(retried.status).toBe(200)
+      expect(await retried.json()).toMatchObject({ imported: [], skipped: 1 })
+      expect(rows?.frames).toHaveLength(1)
+    } finally {
+      await client.close()
+    }
+  })
+
+  it('copies unsupported layers as named local images and refuses external asset hosts', async () => {
+    provider()
+    await connect()
+    const imageUrl = 'https://s3-alpha-sig.figma.com/demo.png'
+    let upstreamAsset = 'https://example.test/untrusted.png'
+    const pixel = await sharp({ create: { width: 1, height: 1, channels: 3, background: 'red' } })
+      .png()
+      .toBuffer()
+    const assetFetch = vi
+      .spyOn(publicUrl, 'fetchPinnedPublicUrl')
+      .mockImplementation(async () => new Response(new Uint8Array(pixel), { headers: { 'Content-Type': 'image/png' } }))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.startsWith(api + 'files/NeutralFixture/nodes?ids=1:6')) {
+          return Response.json({
+            nodes: {
+              '1:6': {
+                document: {
+                  id: '1:6',
+                  name: 'Composite',
+                  type: 'FRAME',
+                  layoutMode: 'VERTICAL',
+                  counterAxisAlignItems: 'CENTER',
+                  absoluteBoundingBox: { x: 0, y: 0, width: 320, height: 480 },
+                  children: [
+                    {
+                      id: '1:7',
+                      name: 'Photo layer',
+                      type: 'RECTANGLE',
+                      fills: [{ type: 'IMAGE' }],
+                      absoluteBoundingBox: { x: 10, y: 10, width: 32, height: 32 },
+                    },
+                    {
+                      id: '1:8',
+                      name: 'Styled button',
+                      type: 'FRAME',
+                      opacity: 0.5,
+                      rectangleCornerRadii: [8, 8, 0, 0],
+                      fills: [{ type: 'SOLID', color: { r: 1, g: 0, b: 0 }, opacity: 0.1 }],
+                      strokes: [{ type: 'SOLID', color: { r: 0, g: 0, b: 0 } }],
+                      effects: [{ type: 'DROP_SHADOW', visible: true }],
+                      absoluteBoundingBox: { x: 100, y: 50, width: 120, height: 48 },
+                      children: [
+                        {
+                          id: '1:9',
+                          name: 'Button label',
+                          type: 'TEXT',
+                          characters: 'Continue',
+                          style: { italic: true, textAlignHorizontal: 'CENTER' },
+                        },
+                      ],
+                    },
+                    {
+                      id: '1:10',
+                      name: 'Divider',
+                      type: 'LINE',
+                      absoluteBoundingBox: { x: 100, y: 100, width: 120, height: 0 },
+                      absoluteRenderBounds: { x: 100, y: 99, width: 120, height: 2 },
+                      strokes: [{ type: 'SOLID', color: { r: 0, g: 0, b: 0 } }],
+                      strokeGeometry: [{ path: 'M0 -1H120V1H0Z' }],
+                    },
+                  ],
+                },
+              },
+            },
+          })
+        }
+        if (url.startsWith(api + 'images/NeutralFixture?')) {
+          const ids = new URL(url).searchParams.get('ids')?.split(',') ?? []
+          return Response.json({ images: Object.fromEntries(ids.map((id) => [id, upstreamAsset])) })
+        }
+        throw new Error('Unexpected provider request')
+      }),
+    )
+    const body = { url: link + '?node-id=1-6' }
+    const route = `/api/canvases/${canvas.id}/figma`
+    expect((await request(route, owner, body)).status).toBe(422)
+    expect(assetFetch).not.toHaveBeenCalled()
+    upstreamAsset = imageUrl
+    const response = await request(route, owner, body)
+    expect(response.status).toBe(200)
+    const result = (await response.json()) as { imported: { id: string }[]; fallbacks: { id: string; name: string }[] }
+    expect(result.fallbacks).toEqual([
+      { id: '1:7', name: 'Photo layer' },
+      { id: '1:8', name: 'Styled button' },
+      { id: '1:10', name: 'Divider' },
+    ])
+    const html = store.getFrame(result.imported[0]!.id)?.html
+    expect(html).toContain('align-items:center')
+    expect(html).toMatch(/alt="Divider" style="[^"]*top:-1px;width:120px;height:2px/)
+    const assetId = html?.match(/src="\/a\/([\w-]+)\.png"/)?.[1]
+    expect(assetId).toBeTruthy()
+    expect((await getAsset(assetId ?? ''))?.buf.equals(pixel)).toBe(true)
+    const [downloadUrl, options] = assetFetch.mock.calls[0] ?? []
+    expect(String(downloadUrl)).toBe(imageUrl)
+    expect(options?.redirect).toBe('manual')
+    expect(options?.headers).not.toHaveProperty('X-Figma-Token')
+  })
+
+  it('renders each Figma style or reports its layer as a local PNG fallback', async () => {
+    provider()
+    await connect()
+    const cases = [
+      { name: 'Line height', properties: { style: { lineHeightPx: 28 } }, css: 'line-height:28px' },
+      { name: 'Letter spacing', properties: { style: { letterSpacing: -0.5 } }, css: 'letter-spacing:-0.5px' },
+      { name: 'Underline', properties: { style: { textDecoration: 'UNDERLINE' } } },
+      { name: 'Strikethrough', properties: { style: { textDecoration: 'STRIKETHROUGH' } } },
+      { name: 'Text case', properties: { style: { textCase: 'UPPER' } } },
+      { name: 'Vertical alignment', properties: { style: { textAlignVertical: 'BOTTOM' } } },
+      { name: 'Ordered list', properties: { lineTypes: ['ORDERED'] } },
+      { name: 'Bullet list', properties: { lineTypes: ['UNORDERED'] } },
+      { name: 'Paragraph spacing', properties: { style: { paragraphSpacing: 12 } } },
+      { name: 'Paragraph indent', properties: { style: { paragraphIndent: 8 } } },
+      { name: 'Line limit', properties: { style: { textTruncation: 'ENDING', maxLines: 2 } } },
+      {
+        name: 'Mixed styles',
+        properties: { characterStyleOverrides: [0, 1], styleOverrideTable: { 1: { fontWeight: 700 } } },
+      },
+      {
+        name: 'Rotation',
+        properties: {
+          relativeTransform: [
+            [0, -1, 0],
+            [1, 0, 0],
+          ],
+        },
+      },
+      { name: 'Wrap layout', properties: { type: 'FRAME', layoutMode: 'HORIZONTAL', layoutWrap: 'WRAP' } },
+      { name: 'Layer blend mode', properties: { blendMode: 'MULTIPLY' } },
+      {
+        name: 'Paint blend mode',
+        properties: { fills: [{ type: 'SOLID', blendMode: 'SCREEN', color: { r: 1, g: 1, b: 1 } }] },
+      },
+      {
+        name: 'Default styles',
+        properties: {
+          lineTypes: ['NONE'],
+          style: { textCase: 'ORIGINAL', textDecoration: 'NONE', textAlignVertical: 'TOP' },
+          characterStyleOverrides: [0, 0],
+          relativeTransform: [
+            [1, 0, 12],
+            [0, 1, 16],
+          ],
+          blendMode: 'PASS_THROUGH',
+        },
+        css: 'white-space:pre-wrap',
+      },
+    ].map((entry, index) => ({ ...entry, id: `2:${index + 2}` }))
+    const frame = {
+      id: '2:1',
+      name: 'Style coverage',
+      type: 'FRAME',
+      absoluteBoundingBox: { x: 0, y: 0, width: 320, height: 480 },
+      children: cases.map(({ name, properties, id }, index) => ({
+        id,
+        name,
+        type: 'TEXT',
+        characters: 'Editable sample',
+        absoluteBoundingBox: { x: 0, y: index * 32, width: 120, height: 32 },
+        ...properties,
+      })),
+    }
+    const pixel = await sharp({ create: { width: 1, height: 1, channels: 3, background: 'red' } })
+      .png()
+      .toBuffer()
+    vi.spyOn(publicUrl, 'fetchPinnedPublicUrl').mockImplementation(async () => new Response(new Uint8Array(pixel)))
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url === api + 'files/NeutralFixture/nodes?ids=2:1&geometry=paths')
+        return Response.json({ nodes: { '2:1': { document: frame } } })
+      if (url.startsWith(api + 'images/NeutralFixture?')) {
+        const ids = new URL(url).searchParams.get('ids')?.split(',') ?? []
+        return Response.json({
+          images: Object.fromEntries(ids.map((id) => [id, 'https://s3-alpha-sig.figma.com/demo.png'])),
+        })
+      }
+      throw new Error('Unexpected provider request')
+    })
+    const response = await request(`/api/canvases/${canvas.id}/figma`, owner, { url: link + '?node-id=2-1' })
+    expect(response.status).toBe(200)
+    const result = (await response.json()) as { imported: { id: string }[]; fallbacks: { id: string; name: string }[] }
+    const html = store.getFrame(result.imported[0]!.id)?.html ?? ''
+    for (const { id, name, css } of cases) {
+      if (css) {
+        expect.soft(result.fallbacks, name).not.toContainEqual({ id, name })
+        expect
+          .soft(html, name)
+          .toMatch(new RegExp(`${DOOP_ATTR.name}="${name}" style="[^"]*${css}[^"]*">Editable sample</div>`))
+      } else {
+        expect.soft(result.fallbacks, name).toContainEqual({ id, name })
+        expect.soft(html, name).toMatch(new RegExp(`<img src="/a/[^"]+[.]png" alt="${name}"`))
+      }
+    }
   })
 
   it('reports a known stored expiry and a replacement clears it', async () => {

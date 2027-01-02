@@ -77,6 +77,7 @@ const CALLERS: Record<string, string[]> = {
   // webpageImport's `deps.createFrame` is the injected maker; its command declares the origin
   'server/componentActions.ts': ['new'], // a component's main frame is new content
   'server/demo.ts': ['new'],
+  'server/figmaImport.ts': ['new'], // imported from Figma, with no source Doop page
   'server/githubRecon.ts': ['new'],
   'server/index.ts': ['origin', 'new'], // REST create (new, or copy when the client names copiedFrom); website import
   'server/ingest.ts': ['new'],

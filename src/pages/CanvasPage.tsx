@@ -133,6 +133,7 @@ import { loadCanvasFonts } from '../lib/customFonts'
 import { t as translate, useT } from '../lib/i18n'
 import { NO_INSETS, type StageInsets } from '../lib/viewFit'
 import { usePanelLayout } from '../lib/panelLayout'
+import { FigmaBar } from '../integrations/figma'
 import { ImportModal } from '../components/import/ImportModal'
 
 /* The floating chrome's geometry, in px from the canvas area's edges. The
@@ -359,7 +360,7 @@ export function CanvasPage({
     return err
   })
   /* ?import=<source> (Home's Import picker, on the canvas it just made) opens
-     the import modal on that source's screen (`1` for the picker itself); the
+     that source directly (`1` for the picker itself); the
      flag comes off the URL once the page is up, the same way ?connect=1 does —
      stripping it in the initializer loses it to the remount that follows the
      canvas load */
@@ -370,7 +371,10 @@ export function CanvasPage({
     url.searchParams.delete('import')
     history.replaceState(history.state, '', `${url.pathname}${url.search}${url.hash}`)
   }, [])
-  const [showImport, setShowImport] = useState(!!ghInstallPass || !!ghInstallError || !!importRequested)
+  const [showFigma, setShowFigma] = useState(importRequested === 'figma')
+  const [showImport, setShowImport] = useState(
+    !!ghInstallPass || !!ghInstallError || (!!importRequested && importRequested !== 'figma'),
+  )
   const [exporting, setExporting] = useState<{ frames: Frame[]; selected: string[]; format?: 'pdf' } | null>(null)
   const [showMobileActions, setShowMobileActions] = useState(false)
   const [showMobileLayers, setShowMobileLayers] = useState(false)
@@ -1270,6 +1274,15 @@ export function CanvasPage({
             </Button>
           </Tooltip>
         </div>
+        {!readOnly && !guest && (
+          <FigmaBar
+            key={canvasId}
+            canvasId={canvasId}
+            pageId={activePageId ?? undefined}
+            open={showFigma}
+            onOpenChange={setShowFigma}
+          />
+        )}
       </TopBar>
 
       {/* the canvas runs under the transparent top bar to the window's top
@@ -1494,7 +1507,7 @@ export function CanvasPage({
                         setShowImport(true)
                       }}
                     >
-                      <ImportIcon /> {t('canvas.importWebsite')}
+                      <ImportIcon /> {t('canvas.import')}
                     </Button>
                     <Button
                       variant="ghost"
@@ -1722,7 +1735,11 @@ export function CanvasPage({
           canvasId={canvasId}
           installPass={ghInstallPass}
           installError={ghInstallError}
-          initialSource={importRequested && importRequested !== '1' ? importRequested : null}
+          initialSource={importRequested === '1' || importRequested === 'figma' ? null : importRequested}
+          onFigma={() => {
+            setShowImport(false)
+            setShowFigma(true)
+          }}
           onClose={() => {
             setShowImport(false)
             setGhInstallPass(null)

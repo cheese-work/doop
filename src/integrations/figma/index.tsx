@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from 'react'
+import { BarPill } from '../../components/TopBar'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
 import { ApiError, req, type IntegrationsStatus } from '../../lib/api'
@@ -84,5 +85,173 @@ export function FigmaCard({
         {error && <p role="alert">{error}</p>}
       </form>
     </IntegrationCard>
+  )
+}
+
+type Choice = { id: string; name: string }
+type ImportResult = { frames?: Choice[]; imported?: Choice[]; skipped?: number; fallbacks?: Choice[] }
+
+type ImportStatus = { message: string; title?: string }
+const offlineStatus: ImportStatus = {
+  title: 'Offline',
+  message: 'Reconnect to the internet, then retry this import.',
+}
+
+function importFailure(error: unknown): ImportStatus {
+  if (!navigator.onLine) return offlineStatus
+  const message = errorText(error, 'Could not import from Figma.')
+  const recovery = error instanceof ApiError ? error.body.recovery : undefined
+  if (recovery === 'reconnect') return { title: 'Reconnect Figma', message }
+  if (recovery === 'access_denied') return { title: 'Access denied', message }
+  return { message }
+}
+
+export function FigmaBar({
+  canvasId,
+  pageId,
+  open,
+  onOpenChange,
+}: {
+  canvasId: string
+  pageId?: string
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
+  const input = useRef<HTMLInputElement>(null)
+  const [url, setUrl] = useState('')
+  useEffect(() => {
+    if (!open) return
+    const frame = requestAnimationFrame(() => input.current?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [open])
+  const [busy, setBusy] = useState(false)
+  const [frames, setFrames] = useState<Choice[]>([])
+  const [selected, setSelected] = useState<string[]>([])
+  const [status, setStatus] = useState<ImportStatus | null>(null)
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy) return
+    if (!navigator.onLine) {
+      setStatus(offlineStatus)
+      return
+    }
+    setBusy(true)
+    try {
+      const result = await req<ImportResult>(
+        `/api/canvases/${canvasId}/figma`,
+        json({
+          url,
+          pageId,
+          frame_ids: selected.length ? selected : undefined,
+        }),
+      )
+      const fallbacks = result.fallbacks?.map(({ name }) => name).join(', ')
+      const skipped = result.skipped ?? 0
+      if (!result.frames) {
+        setStatus({
+          message: `Imported ${result.imported?.length ?? 0}. Skipped ${skipped}.${fallbacks ? ` Used images for ${fallbacks}.` : ''}`,
+        })
+      } else if (result.frames.length === 0) {
+        const message = skipped ? 'All frames are already imported.' : 'No importable frames found.'
+        setStatus({ message: `${message} Skipped ${skipped}.` })
+      } else {
+        setStatus(null)
+      }
+      setFrames((before) => result.frames ?? before.filter(({ id }) => !selected.includes(id)))
+      setSelected([])
+    } catch (error) {
+      setStatus(importFailure(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (!open && !busy && !status) return null
+  return (
+    <div className="pointer-events-none! absolute inset-x-0 top-full flex flex-col items-start">
+      {(busy || status) && (
+        <BarPill
+          data-figma-job
+          className="pointer-events-auto mx-3 h-auto min-h-9 max-w-[calc(100%-1.5rem)] gap-2 px-3 py-1"
+        >
+          <span role="status" className="min-w-0 text-label">
+            {busy ? 'Importing from Figma…' : (status?.title ?? status?.message)}
+          </span>
+          {!open && (
+            <Button variant="bare" size="sm" onClick={() => onOpenChange(true)}>
+              View import
+            </Button>
+          )}
+        </BarPill>
+      )}
+      {open && (
+        <section
+          data-figma-import
+          aria-label="Import from Figma"
+          className="pointer-events-auto w-full border-y border-line-soft bg-surface"
+        >
+          <div className="mx-auto grid max-h-[60dvh] max-w-5xl gap-3 overflow-y-auto px-3.5 py-4 md:px-6">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-heading font-semibold text-ink">Import from Figma</h2>
+                <p className="mt-1 text-copy text-ink-soft">Paste a link to a frame, section, page or file.</p>
+              </div>
+              <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
+                Close
+              </Button>
+            </div>
+            <a href="/integrations" target="_blank" rel="noreferrer" className="w-fit text-label underline">
+              Manage Figma connection
+            </a>
+            {!busy && status?.title && <p className="text-copy text-ink-soft">{status.message}</p>}
+            <form onSubmit={(event) => void submit(event)} className="grid gap-3">
+              <label className="grid max-w-2xl gap-1 text-copy">
+                Figma link
+                <Input
+                  ref={input}
+                  placeholder="https://www.figma.com/design/…"
+                  required
+                  disabled={busy}
+                  value={url}
+                  onChange={(event) => {
+                    setUrl(event.target.value)
+                    if (status?.title) setStatus(null)
+                    setFrames([])
+                    setSelected([])
+                  }}
+                />
+              </label>
+              {frames.length > 0 && (
+                <div aria-label="Choose up to 25 frames" className="flex flex-wrap gap-1">
+                  {frames.map(({ id, name }) => (
+                    <Button
+                      key={id}
+                      size="sm"
+                      variant={selected.includes(id) ? 'default' : 'bare'}
+                      aria-pressed={selected.includes(id)}
+                      disabled={busy || (selected.length >= 25 && !selected.includes(id))}
+                      onClick={() =>
+                        setSelected((before) =>
+                          before.includes(id) ? before.filter((item) => item !== id) : [...before, id],
+                        )
+                      }
+                    >
+                      {name}
+                    </Button>
+                  ))}
+                </div>
+              )}
+              <Button
+                type="submit"
+                variant="primary"
+                className="md:justify-self-start"
+                disabled={busy || (frames.length > 0 && !selected.length)}
+              >
+                {busy ? 'Importing…' : selected.length ? `Import ${selected.length}` : 'Import'}
+              </Button>
+            </form>
+          </div>
+        </section>
+      )}
+    </div>
   )
 }
