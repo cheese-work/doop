@@ -13,6 +13,8 @@ import { compactFrameHtml } from './componentActions.ts'
 import { componentWriteNotes } from './componentTools.ts'
 import { composedHtml } from './frameCompose.ts'
 import { describeFeedback, mcpAgentKey } from './mcp.ts'
+import { MountHtmlRefusal } from './mountCopy.ts'
+import { TOOL_SHAPES } from './agentToolShapes.ts'
 import { store } from './store.ts'
 import { withArgsCanvases } from './toolLoads.ts'
 
@@ -26,7 +28,7 @@ import { withArgsCanvases } from './toolLoads.ts'
  *
  *   GET  /api/v1/frames/:id/html            the frame as agents edit it (`?form=rendered`: as it renders)
  *   PUT  /api/v1/frames/:id/html            replace it; `If-Match: "<version>"` refuses a stale file
- *   POST /api/v1/canvases/:id/frames        a new frame from the body (`?name=&width=&height=&page=`)
+ *   POST /api/v1/canvases/:id/frames        a new frame from the body (`?name=&width=&height=&page=&non_screen_reason=`)
  *
  * An agent is its account and the name in `Doop-Agent`, the identity an MCP agent of that name
  * has, so its presence, tasks and the feedback people leave it are one across both.
@@ -273,9 +275,12 @@ export function mountAgentApi(app: express.Express): void {
         if (page && !pageId) return fail(res, 404, 'not_found', `no page “${page}” on this canvas`)
         const body = bodyOf(req)
         if (body === undefined) return fail(res, 400, 'invalid', NOT_HTML)
-        const { actor } = agentOf(res)
+        const { actor, userId } = agentOf(res)
+        const reason = TOOL_SHAPES.create_frame.non_screen_reason.safeParse(req.query.non_screen_reason)
+        if (!reason.success) return fail(res, 400, 'invalid', 'non_screen_reason must be 1 to 160 characters')
         const frame = await runCanvasWrite(canvasId, {
           type: 'create-frame',
+          mountPolicy: { via: 'api', userId, reason: reason.data },
           input: { name, pageId, html: body, width: size('width'), height: size('height') },
           actor,
           inline: 'mcp',
@@ -293,8 +298,12 @@ export function mountAgentApi(app: express.Express): void {
   api.use((_req, res) => fail(res, 404, 'not_found', 'no such endpoint under /api/v1'))
 
   /* the frame moved past the version the client edited: nothing was written */
-  const refusals: express.ErrorRequestHandler = (error, _req, res, next) => {
+  const refusals: express.ErrorRequestHandler = async (error, req, res, next) => {
     if (res.headersSent) return next(error)
+    if (error instanceof MountHtmlRefusal) {
+      const tool = req.method === 'POST' ? 'create_frame' : 'set_frame_html'
+      return fail(res, 422, 'refused', await error.guidance(agentOf(res).userId, 'api', tool))
+    }
     if (error instanceof FrameVersionConflict) {
       const frame = store.getFrame(error.frame.id) ?? error.frame
       return fail(res, 409, 'conflict', 'the frame changed on the canvas since this version', {

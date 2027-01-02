@@ -311,6 +311,8 @@ const schema = {
      unset = the route answers 404 `mounts not configured`. CHE-12866: MCP `verify_mount_compile` posts to
      `${MOUNT_UPSTREAM_URL}/compile-check` too, and unset fails closed there as well */
   MOUNT_UPSTREAM_URL: origin({ default: undefined }),
+  /* Staging only. A private, revision-bound FC001 atlas manifest. Unset disables the first-document path. */
+  DOOP_FC001_OVERVIEW_FILE: trimmed({ default: undefined }),
   /* time to first byte, and idle time between bytes, before the mount proxy answers 502 */
   MOUNT_UPSTREAM_TIMEOUT_MS: int(1)({ default: 30_000 }),
   /* the same bound for POST /api/mounts/compile-check, where a Gradle compile can stay silent for over a minute;

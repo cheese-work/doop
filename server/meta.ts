@@ -541,6 +541,7 @@ export async function pullCreatives(input: {
     /* each creative its own write: one refused is counted, and the ones before it stand */
     const landed = await landImportFrame('Meta pull', input.canvasId, {
       type: 'create-frame',
+      mountPolicy: false,
       input: {
         name: ad.name.slice(0, 80),
         x: 120 + column * (FRAME_W + GAP),

@@ -487,3 +487,38 @@ describe.skipIf(!findBrowserPath())('fit_to_content', () => {
     expect(String(result.content)).toContain('fit_to_content was not applied')
   }, 60_000)
 })
+
+it('refuses a new HTML screen on a different page with a mount and accepts a non-screen frame', async () => {
+  const mountHtml =
+    '<!doctype html><html><head><meta name="doop-mount" content="/api/mounts/apps/sa004/release/?screen=Sa004Premium"></head><body></body></html>'
+  const pageId = await addPage('New designs')
+  const mount = actions.createFrame(canvasId, { name: 'Premium', html: mountHtml }, actor(), { kind: 'new' })!
+  const runState = newRunState()
+  const screenHtml =
+    '<!doctype html><html><head><title>Account setup</title></head><body><main>Account setup</main></body></html>'
+  const input = { name: 'Account setup', pageId, width: 390, height: 844, html: screenHtml }
+  const refused = await execTool(call('create_frame', input), canvasId, actor(), runState)
+  expect(refused.is_error).toBe(true)
+  expect(refused.content).toContain('@Preview')
+  expect(canvas().frames).toHaveLength(2)
+  expect(runState.mutatedFrames.size).toBe(0)
+
+  const allowed = await execTool(
+    call('create_frame', { ...input, name: 'Store artwork', non_screen_reason: '  Store listing  ' }),
+    canvasId,
+    actor(),
+    runState,
+  )
+  expect(allowed.is_error).toBeUndefined()
+  expect(canvas().frames.find((frame) => frame.name === 'Store artwork')?.nonScreenReason).toBe('Store listing')
+
+  const convert = await execTool(
+    call('set_frame_html', { frame_id: mount.id, html: screenHtml }),
+    canvasId,
+    actor(),
+    runState,
+  )
+  expect(convert.is_error).toBe(true)
+  expect(convert.content).toContain('change the Kotlin')
+  expect(store.getFrame(mount.id)?.html).toContain('doop-mount')
+})

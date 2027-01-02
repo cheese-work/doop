@@ -1,3 +1,4 @@
+import { frameMountSource } from '../shared/mountPages.ts'
 import type { Frame, WireFrame } from '../shared/types.ts'
 
 /**
@@ -38,6 +39,11 @@ export function setHtml(frame: Frame, html: string) {
 }
 
 export function unloadHtml(frame: Frame) {
+  if (htmlLoaded(frame)) {
+    const source = frameMountSource(frame)
+    if (source) frame.mountSource = source
+    else delete frame.mountSource
+  }
   Object.defineProperty(frame, 'html', {
     enumerable: true,
     configurable: true,
@@ -68,11 +74,16 @@ export function withHtml(frame: Frame, html: string): Frame {
 }
 
 /** A frame's fields without `html`, for a room message to a browser that has
- *  not loaded the frame's page. Never reads the html, loaded or not. */
+ *  not loaded the frame's page. Derive mount metadata when HTML is already in memory. */
 export function frameMeta(frame: WireFrame): WireFrame {
   const meta: Record<string, unknown> = {}
   for (const [key, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(frame))) {
     if (key !== 'html' && 'value' in descriptor) meta[key] = descriptor.value
+  }
+  if (carriesHtml(frame)) {
+    const source = frameMountSource({ html: frame.html!, mountSource: frame.mountSource })
+    if (source) meta.mountSource = source
+    else delete meta.mountSource
   }
   return meta as WireFrame
 }

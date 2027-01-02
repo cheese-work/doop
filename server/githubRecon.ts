@@ -589,6 +589,7 @@ async function placeRepoFrame(
   /* placed in the same step as the write, so two screens landing together never share a slot */
   const frame = await runImportWrite('GitHub sketch', canvasId, {
     type: 'create-frame',
+    mountPolicy: false,
     input: { name: screen.title.slice(0, 80), ...at, width, height, html },
     actor,
     origin: { kind: 'new' },
