@@ -288,5 +288,3 @@ live in `cursor-plugin/README.md`.
 ## Other workflows
 
 - `.github/workflows/desktop.yml` - desktop app CI (build/check) outside of the release path.
-- `.github/workflows/cla.yml` - CLA sign-off check on PRs (AGPL-3.0 project, CLA-based
-  contribution per `CLA.md` / `CONTRIBUTING.md`).
