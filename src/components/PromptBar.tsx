@@ -114,13 +114,14 @@ function setSend(send: ComposerSend | null) {
  * the draft is cleared only once the card is queued, so a failure leaves
  * the text in place for a retry.
  */
-async function sendPrompt(args: {
+export async function sendPrompt(args: {
+  ask?: boolean
   canvasId: string
   text: string
   files: File[]
   scope: CardScope | undefined
   allowance: Allowance | null
-}): Promise<void> {
+}) {
   const { canvasId, text, files, scope, allowance } = args
   const store = useStore.getState()
   if (store.composerSend?.status === 'busy') return
@@ -151,7 +152,7 @@ async function sendPrompt(args: {
     /* "@copy tighten the hero" goes to the Copywriter, "@copy @a11y …" to
        both in that order; no mention is Doop's */
     const mentioned = mentionedRoles(text, store.canvas?.team ?? AGENT_ROLES).map((role) => role.id)
-    await api.addCard(
+    const card = await api.addCard(
       canvasId,
       text,
       mentioned.length > 0 ? mentioned : [DEFAULT_ROLE_ID],
@@ -166,18 +167,20 @@ async function sendPrompt(args: {
       targets: scope ? 1 + (scope.additionalTargets?.length ?? 0) : 0,
       runner: runner?.provider ?? 'default',
     })
-    flyToNextFrame(
-      canvasId,
-      refFrames.map((f) => f.id),
-    )
-    store.setComposerDraft(canvasId, '')
+    if (!args.ask)
+      flyToNextFrame(
+        canvasId,
+        refFrames.map((f) => f.id),
+      )
+    if (!args.ask) store.setComposerDraft(canvasId, '')
     const sent: ComposerSend = { canvasId, status: 'sent', at: Date.now() }
     setSend(sent)
     window.setTimeout(() => {
       if (useStore.getState().composerSend === sent) setSend(null)
     }, SENT_NOTE_MS)
+    return card
   } catch (err) {
-    if (isResidentLimit(err)) {
+    if (!args.ask && isResidentLimit(err)) {
       store.setLimitWall(true)
       setSend(null)
     } else {

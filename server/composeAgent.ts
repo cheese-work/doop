@@ -94,12 +94,13 @@ async function applyComposeScreen(frame: Frame, input: ComposeInput, actor: Acto
   })
   if (!result.png && !result.applied)
     throw new Error(result.captureError ?? 'No picture; open the screen as an editor.')
+  const previewId = content !== undefined ? randomUUID() : undefined
   if (content !== undefined) {
     const preview = {
       ...command,
       replay: true,
       buildId: result.buildId,
-      previewId: randomUUID(),
+      previewId,
       replayBaseSha256: result.replayBaseSha256,
     }
     retainComposePreview(preview)
@@ -111,6 +112,7 @@ async function applyComposeScreen(frame: Frame, input: ComposeInput, actor: Acto
   const { nodes, undo, replayBaseSha256: _replayBase, ...data } = result
   return {
     ...data,
+    previewId,
     ...(input.include_nodes ? { nodes } : {}),
     ...(content !== undefined ? { undo } : {}),
     actor,

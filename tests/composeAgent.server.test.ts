@@ -188,6 +188,9 @@ it('MCP uses an editor WebSocket, returns a validated image, attributes the edit
     newcomer.once('pong', () => resolve())
     newcomer.ping()
   })
+  expect(receipt.previewId).toBe(replay[0]?.previewId)
+  expect(new Set(replay.map((c) => c.previewId)).size).toBe(5)
+  expect(replay.every((c) => c.buildId === 'build-one')).toBe(true)
   expect(replay.at(-1)?.replayBaseSha256).toBe('hash-old')
   expect(replay.map((c) => [c.filePath, c.content, c.baseSha256])).toEqual([
     ['Home.kt', 'new', 'hash-old'],

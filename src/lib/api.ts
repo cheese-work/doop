@@ -16,6 +16,7 @@ import type { AgentFeedbackKind, AgentFeedbackReport } from '../../shared/agentF
 import type { ProductFeedbackInput } from '../../shared/productFeedback'
 import type {
   ActivityItem,
+  AgentTask,
   ClientCanvas,
   CanvasMeta,
   TrashedCanvas,
@@ -1072,7 +1073,7 @@ export const api = {
     scope?: CardScope,
     runner?: RunnerPick,
   ) =>
-    req(`/api/canvases/${canvasId}/cards`, {
+    req<AgentTask>(`/api/canvases/${canvasId}/cards`, {
       method: 'POST',
       body: JSON.stringify({ title, agents, attachments, scope, runner }),
     }),

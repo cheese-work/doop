@@ -63,6 +63,7 @@ import { PresentMode } from '../components/PresentMode'
 import { CommandPalette } from '../components/CommandPalette'
 import { MainMenu } from '../components/MainMenu'
 import { ShortcutsSheet } from '../components/ShortcutsSheet'
+import { AskBar } from '../components/AskBar'
 import { FindBar, useGoMatches } from '../components/FindBar'
 import { LinkDialog } from '../components/LinkDialog'
 import { FrameHistoryModal } from '../components/FrameHistoryModal'
@@ -262,6 +263,7 @@ export function CanvasPage({
   const setMountPickerOpen = useStore((s) => s.setMountPickerOpen)
   const editorReady = useStore((s) => !guest && s.canvas?.id === canvasId && canEditOpenCanvas(s))
   const isMobile = useIsMobile()
+  const [askSlot, setAskSlot] = useState<HTMLDivElement | null>(null)
   const mobileGuest = guest && isMobile
   const [guestSheetExpanded, setGuestSheetExpanded] = useState(true)
   useCanvasAppBanner(canvasId)
@@ -868,6 +870,8 @@ export function CanvasPage({
   const rulersShown = rulers && !chromeHidden && !isMobile
   /* docked panels: the stage sits between the columns, under a solid bar */
   const docked = usePanelLayout() === 'docked' && !isMobile
+  const separateAsk = !isMobile && (viewportWidth < 1440 || pageHasMount)
+  const dockedAskRow = docked && separateAsk && editorReady && !presenting
   const panelSurface = docked ? 'docked' : 'floating'
   /* docked, the rulers sit on the stage's own edges inside the columns, so
      nothing steps in past them */
@@ -916,13 +920,18 @@ export function CanvasPage({
         ? frameInspectorWidth
         : INSPECTOR_W
 
+  // A selection can open the inspector. Budget for it before the click so
+  // fitting the columns doesn't shift the board sideways under the pointer.
+  const reserveInspector = dockedAskRow && !inspectorHidden
   const fixedChrome = chromeLayout({
     layersOpen,
-    propertiesShown,
+    propertiesShown: propertiesShown || reserveInspector,
     agentsOpen: showActivity,
     layersWidth: 0,
     agentsWidth: 0,
-    propertiesWidth: activePropertiesWidth,
+    propertiesWidth: reserveInspector
+      ? Math.max(INSPECTOR_W, elementPanelWidth, frameInspectorWidth)
+      : activePropertiesWidth,
     docked,
   })
   const panels = fitPanelWidths({
@@ -1001,8 +1010,12 @@ export function CanvasPage({
     })
   }, [rulers, uiHidden, hideUiActive, layersOpen, showActivity, hasSelection])
   useEffect(() => () => syncViewMenu(NO_CANVAS), [])
+  const [askRow, setAskRow] = useState<HTMLElement | null>(null)
+  // Leave room above the docked stage before a click can open Ask.
+  // The ruler and board start below that row and stay put when it appears.
+  const askHeight = separateAsk && (dockedAskRow || askRow) ? 52 : 0
   const chromeVars = {
-    '--chrome-top': isMobile ? '0px' : `${(docked ? DOCKED_BAR_H : BAR_H) + rulerInset}px`,
+    '--chrome-top': isMobile ? '0px' : `${(docked ? DOCKED_BAR_H : BAR_H) + rulerInset + askHeight}px`,
     '--rail-left': `${chrome.toolRail + rulerInset}px`,
     /* what floats over the canvas (the zoom pill, toasts) keeps clear of a
        docked column's edge */
@@ -1014,11 +1027,11 @@ export function CanvasPage({
   const stageInsets: StageInsets =
     isMobile || uiHidden || docked
       ? { ...NO_INSETS, top: !uiHidden && isMobile && goOpen ? 176 : 0 }
-      : { top: BAR_H + rulerInset, right: chrome.right, bottom: 0, left: chrome.left + rulerInset }
-  /* docked, the stage is the gap between the bar and the columns; ⌘. gives
-     it the whole window back */
+      : { top: BAR_H + rulerInset + askHeight, right: chrome.right, bottom: 0, left: chrome.left + rulerInset }
   const stageBounds: StageInsets | undefined =
-    docked && !uiHidden ? { top: DOCKED_BAR_H, right: chrome.right, bottom: 0, left: chrome.left } : undefined
+    docked && !uiHidden
+      ? { top: DOCKED_BAR_H + askHeight, right: chrome.right, bottom: 0, left: chrome.left }
+      : undefined
   const meFace = {
     name: me.name,
     image: avatarUrl(session?.user.image),
@@ -1128,9 +1141,24 @@ export function CanvasPage({
           className={cn(
             'flex min-w-0 flex-1 items-center justify-center gap-2 sm:has-[>div:only-child]:min-w-16',
             goOpen && 'md:max-w-[28%] md:flex-none',
+            !separateAsk && !isMobile && 'has-[[data-ask-row]]:min-w-[460px]',
           )}
         >
-          <ErrorBoundary></ErrorBoundary>
+          {editorReady && !presenting && (
+            <AskBar
+              key={canvasId}
+              canvasId={canvasId}
+              hidden={goOpen}
+              rowRef={separateAsk ? setAskRow : undefined}
+              slot={isMobile ? 'mobile' : askSlot}
+              showReply={() => {
+                if (!isMobile) {
+                  setShowActivity(true)
+                  useStore.getState().setPanelTab('tasks')
+                }
+              }}
+            />
+          )}
           <div
             className={cn(
               'min-w-0 max-sm:hidden not-only:shrink-0 not-only:max-w-[26%] not-only:max-md:hidden',
@@ -1295,7 +1323,7 @@ export function CanvasPage({
           )}
           /* panel offsets are measured from this layer, so moving it past
              the rulers moves every panel with it */
-          style={rulerInset || docked ? { top: 'var(--chrome-top)', left: rulerInset } : undefined}
+          style={askHeight || rulerInset || docked ? { top: 'var(--chrome-top)', left: rulerInset } : undefined}
         >
           {/* a panel or card that fails outside its own Panel boundary takes
               the floating chrome down, not the board under it */}
@@ -1418,6 +1446,7 @@ export function CanvasPage({
             )}
             {!isMobile && showActivity && (
               <ActivityPanel
+                askSlot={setAskSlot}
                 canvasId={canvasId}
                 onClose={() => setAgentsPref(false)}
                 surface={panelSurface}

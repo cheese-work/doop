@@ -64,6 +64,7 @@ function duration(t: AgentTask): string {
 export function ActivityPanel({
   canvasId,
   onClose,
+  askSlot,
   surface = 'floating',
   className,
   style,
@@ -72,6 +73,7 @@ export function ActivityPanel({
   canvasId: string
   onClose: () => void
   /* 'inline' when the panel is filling a mobile Sheet rather than floating */
+  askSlot?: (node: HTMLDivElement | null) => void
   surface?: PanelSurface
   className?: string
   /** carries `right` while floating — the panel always hugs the right edge */
@@ -151,6 +153,7 @@ export function ActivityPanel({
         {/* the Agents tab is a column: what the agents are doing on top, the
             conversation with them under it, the prompt composer docked below */}
         <PanelTabPanel value="tasks" className={tabEnter}>
+          {askSlot && <div ref={askSlot} className="max-h-[60%] shrink-0 overflow-y-auto" />}
           {/* BridgeChat sits in the same slot in both layouts, so a chat card
               arriving mid-draft does not remount it and drop the unsent text;
               the strip scrolls itself, and the column keeps the clearance for
