@@ -20,7 +20,7 @@ pages:
     keep: []
     change:
       - panel-state-loading: '"Reading Archive and Trash…"'
-      - panel-state-empty: '"Nothing archived" and the Archive selected action'
+      - panel-state-empty: 'no block under the tree; Archive selected stays in the Layers heading'
       - panel-state-error: '"Could not restore … (500). It is still in Trash." and Try again'
       - panel-state-offline: '"Offline. Restore and delete forever are paused." plus "Reconnecting…"'
     remove: []

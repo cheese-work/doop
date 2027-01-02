@@ -3,6 +3,7 @@ import type { AnyPgColumn, PgTable } from 'drizzle-orm/pg-core'
 import type { Db } from './db/index.ts'
 import {
   githubConnections,
+  githubLogins,
   integrations,
   linearInstallations,
   modelAccounts,
@@ -20,6 +21,7 @@ const SEALED: { table: PgTable; key: AnyPgColumn; columns: AnyPgColumn[] }[] = [
   },
   { table: integrations, key: integrations.id, columns: [integrations.accessToken] },
   { table: githubConnections, key: githubConnections.id, columns: [githubConnections.token] },
+  { table: githubLogins, key: githubLogins.userId, columns: [githubLogins.accessToken, githubLogins.refreshToken] },
   { table: webhooks, key: webhooks.id, columns: [webhooks.secret] },
   {
     table: linearInstallations,

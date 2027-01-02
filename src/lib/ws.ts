@@ -1,3 +1,4 @@
+import { runComposeRequest, syncComposePreview } from './composeAgent'
 import type { ClientMessage, ServerMessage } from '../../shared/types'
 import { isPeerViewport } from '../../shared/viewport'
 import { isMountSession, isMountSessionFrameId } from '../../shared/mountSession'
@@ -6,6 +7,7 @@ import { canvasPages, framePageId } from '../../shared/pages'
 import { getIdentity } from './identity'
 import { pageReady } from './pages'
 import { useStore } from './store'
+import { isTabAsleep, subscribeTabSleep, watchTabSleep } from './tabSleep'
 import { noteTheirSave } from './theirSaves'
 
 let socket: WebSocket | null = null
@@ -32,24 +34,56 @@ let announcedShown: string | null = null
 const PAGE_RETRY_MS = 2000
 /* how long `loadPages` waits for the room before it gives up */
 const PAGE_WAIT_MS = 30_000
+/* stops the hidden-tab watch of the canvas connected now (RC-607) */
+let stopSleepWatch: (() => void) | null = null
 
 export function connect(canvasId: string, guest = false) {
+  /* end an earlier watch with no canvas to wake, so only one socket is opened below */
+  currentCanvasId = null
+  stopSleepWatch?.()
   currentCanvasId = canvasId
   joinedAsGuest = guest
-  /* a fresh attempt for a (possibly different) id — any not-found from a
-     previous canvas must not leak into this one */
-  useStore.getState().setCanvasNotFound(false)
+  useStore.getState().setCanvasOpenError(null)
   open()
+  /* a page something is waiting on (an export, an undo) is still being read: stay for it */
+  stopSleepWatch = watchTabSleep(() => awaited.size > 0)
 }
 
 export function disconnect() {
   currentCanvasId = null
+  stopSleepWatch?.()
+  stopSleepWatch = null
   if (retryTimer) window.clearTimeout(retryTimer)
   socket?.close()
   socket = null
   /* the closed socket's onclose is ignored now (it is no longer `socket`): leave the room here */
   useStore.getState().setRoomJoin(0)
 }
+
+/** Leave the room while the tab sleeps: the server sends nothing, so nothing is rendered. The canvas stays as it is. */
+function sleep() {
+  if (retryTimer) window.clearTimeout(retryTimer)
+  const left = socket
+  socket = null
+  joined = false
+  left?.close()
+  const s = useStore.getState()
+  s.setConnected(false)
+  s.setRoomJoin(0)
+  /* a stream that ends meanwhile is never told to us: `init` names the ones still live when we join again */
+  useStore.setState({ streams: {} })
+}
+
+/** Join again: `init` brings the current state over the canvas still on screen. */
+function wake() {
+  if (!currentCanvasId) return
+  /* a page load may have brought the room back already */
+  if (!socket) open()
+  /* not part of `init`: read again in case it changed meanwhile */
+  useStore.getState().bumpLibrary()
+}
+
+subscribeTabSleep(() => (isTabAsleep() ? sleep() : wake()))
 
 export function sendWs(msg: ClientMessage) {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg))
@@ -122,9 +156,9 @@ function open() {
       return
     }
     if (ev.code === 4403) {
-      /* the owner locked this canvas — retrying would loop forever */
       currentCanvasId = null
-      location.href = '/'
+      useStore.getState().setCanvasOpenError('access-denied')
+      useStore.getState().setCanvas(null)
       return
     }
     if (ev.code === 4404) {
@@ -132,7 +166,7 @@ function open() {
          retrying (there is nothing to reconnect to) and let CanvasPage show
          a not-found screen instead of an unresponsive, empty canvas UI. */
       currentCanvasId = null
-      useStore.getState().setCanvasNotFound(true)
+      useStore.getState().setCanvasOpenError('not-found')
       return
     }
     if (currentCanvasId) {
@@ -257,12 +291,15 @@ function waitForPages(wanted: () => readonly string[] | Error): Promise<void> {
   if (first === 'ready') return Promise.resolve()
   if (first instanceof Error) return Promise.reject(first)
   hold(first)
+  /* asked while asleep (an agent or a timer of this tab): the room is needed after all */
+  if (!socket && isTabAsleep()) open()
   requestWantedPages()
   return new Promise<void>((resolve, reject) => {
     const done = () => {
       window.clearTimeout(timer)
       unsubscribe()
       hold([])
+      if (isTabAsleep() && !awaited.size) sleep()
     }
     const timer = window.setTimeout(() => {
       done()
@@ -288,7 +325,7 @@ function handle(msg: ServerMessage) {
   const s = useStore.getState()
   const me = getIdentity().clientId
   switch (msg.type) {
-    case 'init':
+    case 'init': {
       /* a reconnect that lands on a different build means this page is
          running a stale bundle — offer a reload instead of forcing one,
          so in-progress work is never yanked away */
@@ -296,8 +333,19 @@ function handle(msg: ServerMessage) {
         if (loadedBuild === null) loadedBuild = msg.serverBuild
         else if (loadedBuild !== msg.serverBuild) s.setUpdateReady(true)
       }
+      /* a sleeping tab that only came for a page leaves again as soon as `setCanvas` delivers it (RC-607) */
+      const joining = socket
       {
         const firstJoin = s.canvas?.id !== msg.canvas.id
+        /* a save made while this tab was away (asleep, or cut off) arrives only here, never as `frame:updated`:
+           record it, so an undo does not write over it. A frame deleted meanwhile is gone from the canvas,
+           which undo already refuses. */
+        if (!firstJoin) {
+          const held = new Map(s.canvas!.frames.map((frame) => [frame.id, frame.updatedAt]))
+          for (const frame of msg.canvas.frames) {
+            if (frame.updatedAt > (held.get(frame.id) ?? Infinity)) noteTheirSave(frame.id, frame.updatedAt)
+          }
+        }
         /* a server from before page loading sends every page whole */
         s.setCanvas(msg.canvas, msg.loadedPageIds ?? canvasPages(msg.canvas).map((page) => page.id))
         /* drops a tool the role does not allow, e.g. on a rejoin after the
@@ -314,11 +362,16 @@ function handle(msg: ServerMessage) {
       s.setComments(msg.comments)
       s.setDecisions(msg.decisions)
       s.setProposals(msg.proposals)
+      if (socket !== joining) return
+      useStore.setState({
+        streams: Object.fromEntries((msg.streams ?? []).map((stream) => [stream.frameId, stream.actor])),
+      })
       joined = true
       requestWantedPages()
       /* last: the room has us now, with everything above in place */
       s.setRoomJoin(++joins)
       break
+    }
     case 'page:frames':
       requested.delete(msg.pageId)
       s.setPageFrames(msg.pageId, msg.frames)
@@ -348,6 +401,20 @@ function handle(msg: ServerMessage) {
     case 'viewport':
       if (isPeerViewport(msg.viewport)) s.setPeerViewport(msg.clientId, msg.viewport)
       break
+    case 'compose:sync':
+      void syncComposePreview(msg.command)
+      break
+    case 'compose:request': {
+      const editor = socket
+      const reply = (payload: unknown) => {
+        if (socket === editor)
+          sendWs({ type: 'compose:reply', requestId: msg.requestId, payload: JSON.stringify(payload) })
+      }
+      void runComposeRequest(msg.command, () => socket === editor).then(reply, (error: unknown) =>
+        reply({ error: String(error) }),
+      )
+      break
+    }
     case 'mountSession':
       if (isMountSessionFrameId(msg.frameId) && isMountSession(msg.session))
         s.setPeerMountSession(msg.clientId, msg.frameId, msg.session)

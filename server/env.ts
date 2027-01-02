@@ -141,6 +141,7 @@ const schema = {
   AUTH_TRUSTED_PROXIES: list({ default: [] }),
   SIGNUP_EMAIL_DOMAINS: list({ default: [] }),
   ADMIN_EMAILS: list({ default: [] }),
+  CANVAS_PERFORMANCE_READER_IDS: list({ default: [] }),
   /* account ids that may unlock a locked frame (CHE-6626); empty = nobody can */
   DOOP_LOCK_OWNERS: list({ default: [] }),
   /* HMAC secret shared with Multica for lock-pin receipts R1/R2 (CHE-7062); unset = doop issues no receipt */
@@ -276,6 +277,12 @@ const schema = {
      are reached only over public addresses unless PRIVATE_HOSTS is on, for a
      self-hosted instance whose models run on its own network */
   DOOP_CUSTOM_PROVIDERS: bool({ default: true }),
+  /* RC-503: the Build button. Both must be set, and the flag stays off until RC-549 (mount code can act as the
+     viewer) is solved. The key is what the builder on another machine presents to take jobs and report them */
+  DOOP_SCREEN_BUILDS: bool({ default: false }),
+  DOOP_BUILD_POLLER_KEY: secret(32)({ default: undefined }),
+  /* how often GitHub is asked for new commits on branches people asked to build (RC-647) */
+  DOOP_BUILD_WATCH_MS: positiveInt({ default: 60_000 }),
   DOOP_CUSTOM_PROVIDER_PRIVATE_HOSTS: bool({ default: false }),
 
   /* ------------------------------------------------ image generation */
@@ -304,13 +311,15 @@ const schema = {
      unset = the route answers 404 `mounts not configured`. CHE-12866: MCP `verify_mount_compile` posts to
      `${MOUNT_UPSTREAM_URL}/compile-check` too, and unset fails closed there as well */
   MOUNT_UPSTREAM_URL: origin({ default: undefined }),
+  /* Staging only. A private, revision-bound FC001 atlas manifest. Unset disables the first-document path. */
+  DOOP_FC001_OVERVIEW_FILE: trimmed({ default: undefined }),
   /* time to first byte, and idle time between bytes, before the mount proxy answers 502 */
   MOUNT_UPSTREAM_TIMEOUT_MS: int(1)({ default: 30_000 }),
   /* the same bound for POST /api/mounts/compile-check, where a Gradle compile can stay silent for over a minute;
      MCP `verify_mount_compile` waits this long for its verdict */
   MOUNT_COMPILE_TIMEOUT_MS: int(1)({ default: 90_000 }),
-  /* the upstream's bearer token for POST /compile-check (its MOUNT_COMPILE_TOKEN): sent by MCP `verify_mount_compile`
-     and injected by the mount proxy on that route only. A secret: never logged, never forwarded to the browser */
+  /* the upstream's bearer token for POST /compile-check and /format (its MOUNT_COMPILE_TOKEN): sent by the MCP tools
+     `verify_mount_compile` and `format_mount_code` and injected by the mount proxy on those routes only. A secret: never logged, never forwarded to the browser */
   MOUNT_COMPILE_TOKEN: trimmed({ default: undefined }),
   /* CHE-12866: extra MCP tool names (comma-separated) the compile gate is also registered under, set by the deployment
      that exposes it to an integration's skills; none by default, so the repo carries no integration-specific name */
@@ -326,6 +335,7 @@ const schema = {
   GITHUB_APP_CLIENT_ID: str({ default: undefined }),
   GITHUB_APP_CLIENT_SECRET: str({ default: undefined }),
   GITHUB_APP_PRIVATE_KEY: str({ default: undefined }),
+  GITHUB_COMPOSE_SAVE_REPO: str({ default: undefined }),
   GITHUB_API_URL: origin({ default: 'https://api.github.com' }),
   GITHUB_OAUTH_TOKEN_URL: str({ default: 'https://github.com/login/oauth/access_token' }),
   PEXELS_API_KEY: str({ default: undefined }),
@@ -383,6 +393,7 @@ const schema = {
   DOOP_MCP_REQUIRE_FENCE: bool({ default: false }),
 
   /* ---------------------------------------------------- rate limits */
+  CANVAS_VIEW_ORIGIN: origin({ default: undefined }),
   MCP_UPLOADS_PER_MIN: perMinute({ default: 15 }),
   MCP_SEARCHES_PER_MIN: perMinute({ default: 12 }),
   MCP_GENERATIONS_PER_MIN: perMinute({ default: 6 }),

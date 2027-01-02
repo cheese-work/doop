@@ -1,3 +1,4 @@
+import { composeScreen } from './composeAgent.ts'
 import type { z } from 'zod'
 import * as actions from './actions.ts'
 import type { SharedToolName, TOOL_SHAPES } from './agentToolShapes.ts'
@@ -67,7 +68,25 @@ export function tokenWritesIn(results: readonly TokenResult[]): number {
 /** A frame id given to clear: null, or the empty string the Doop Agent cleared with before it took null. */
 const frameIdOrNull = (given: string | null): string | null => given?.trim() || null
 
+const composeBusy = new Set<string>()
 const HANDLERS: { [Name in SharedToolName]?: SharedToolHandler<Name> } = {
+  compose_screen: {
+    access: 'edit',
+    async run(input, { canvas, actor, userId }) {
+      const frame = store.getFrame(input.frame_id)
+      if (!frame || frame.canvasId !== canvas.id) return { ok: false, error: 'Frame not found on this canvas.' }
+      if (composeBusy.has(frame.id)) return { ok: false, error: 'Compose frame busy; read before retrying.' }
+      composeBusy.add(frame.id)
+      try {
+        const by = { ...actor, owner: actor.owner ?? userId ?? canvas.ownerId }
+        return { ok: true, data: await composeScreen(frame, input, by) }
+      } catch (e) {
+        return { ok: false, error: String(e) }
+      } finally {
+        composeBusy.delete(frame.id)
+      }
+    },
+  },
   update_canvas: {
     access: 'edit',
     run({ name }, { canvas, actor }) {
@@ -96,8 +115,8 @@ const HANDLERS: { [Name in SharedToolName]?: SharedToolHandler<Name> } = {
   },
   get_prototype: {
     access: 'view',
-    run(_input, { canvas }) {
-      return { ok: true, data: prototypeReport(canvas) }
+    run({ offset }, { canvas }) {
+      return prototypeReport(canvas, offset)
     },
   },
   set_prototype_start: {

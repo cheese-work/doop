@@ -1,14 +1,14 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-vi.mock('posthog-js/dist/posthog-recorder', () => ({}))
 vi.mock('posthog-js/dist/exception-autocapture', () => ({}))
 vi.mock('posthog-js/dist/web-vitals', () => ({}))
 vi.mock('posthog-js/dist/conversations', () => ({}))
-vi.mock('../src/lib/frameReplay', () => ({ installFrameReplay: vi.fn() }))
 vi.mock('posthog-js/dist/module.no-external', () => ({
   default: {
     init: vi.fn(),
+    resetPersonPropertiesForFlags: vi.fn(),
+    _send_request: vi.fn(),
     conversations: { isAvailable: () => true, show: vi.fn(), hide: vi.fn() },
   },
 }))

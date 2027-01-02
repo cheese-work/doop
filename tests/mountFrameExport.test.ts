@@ -5,6 +5,7 @@ import {
   copyFrameImageUrl,
   copyFramePng,
   downloadFrameExport,
+  downloadFramesPdf,
   isMountFrame,
   pinFrameReference,
 } from '../src/lib/frameExport'
@@ -13,6 +14,8 @@ import { requestMountSnapshot } from '../src/lib/neutralMountBridge'
 import { rasterizeFrame } from '../src/lib/frameRaster'
 import { api } from '../src/lib/api'
 import { useStore } from '../src/lib/store'
+import { wakeMount, wokenMounts } from '../src/lib/mountWake'
+import { canEncodeWebp, reencodePng, WebpTooLargeError } from '../src/lib/imageEncode'
 
 /* the live page answers (or not); the browser's own render and the server must never be asked for a mount */
 vi.mock('../src/lib/neutralMountBridge', async (importOriginal) => ({
@@ -96,6 +99,109 @@ describe('a live mount frame', () => {
     }
     expect(fetch).toHaveBeenCalledExactlyOnceWith('/snapshots/Live.png')
     expect(clicked).toHaveLength(1)
+  })
+
+  it('names a picture at rest by its own scale, not the one asked for, and says it is one (RC-448)', async () => {
+    vi.mocked(requestMountSnapshot).mockResolvedValue(null)
+    vi.stubGlobal(
+      'createImageBitmap',
+      vi.fn(async () => ({ width: 200, height: 100 })),
+    )
+    setMountSnapshot('mf', '/snapshots/Live.png')
+    vi.mocked(fetch).mockResolvedValue(new Response(png()))
+    try {
+      await downloadFrameExport(mountFrame, 'png', 2)
+    } finally {
+      clearMountSnapshots()
+    }
+    expect(clicked.map((a) => a.download)).toEqual(['Live screen.png'])
+    expect(useStore.getState().notice?.text).toMatch(/at rest/)
+  })
+
+  it('wakes a mount at rest on the open page and saves its live PNG (RC-448)', async () => {
+    vi.mocked(requestMountSnapshot).mockImplementation(async () => (wokenMounts().has('mf') ? png() : null))
+    useStore.setState({
+      canvas: { id: 'canvas', name: 'c', frames: [mountFrame] } as never,
+      mountFrames: { mf: { ready: true } } as never,
+    })
+    try {
+      await downloadFrameExport(mountFrame, 'png', 3)
+    } finally {
+      useStore.setState({ canvas: null, mountFrames: {} })
+    }
+    expect(clicked.map((a) => a.download)).toEqual(['Live screen@3x.png'])
+    expect(wokenMounts().size).toBe(0)
+  })
+
+  it('keeps a woken mount live until every export of it is done (RC-448)', async () => {
+    vi.useFakeTimers()
+    /* the page only answers while something keeps it awake, as culling does */
+    vi.mocked(requestMountSnapshot).mockImplementation(async () =>
+      wokenMounts().has('mf') && useStore.getState().mountFrames.mf?.ready ? png() : null,
+    )
+    useStore.setState({ canvas: { id: 'canvas', name: 'c', frames: [mountFrame] } as never, mountFrames: {} })
+    try {
+      const first = downloadFrameExport(mountFrame, 'png')
+      await vi.advanceTimersByTimeAsync(100)
+      const second = downloadFrameExport(mountFrame, 'png')
+      await vi.advanceTimersByTimeAsync(100)
+      useStore.setState({ mountFrames: { mf: { ready: true } } as never })
+      await vi.advanceTimersByTimeAsync(2000)
+      await Promise.all([first, second])
+    } finally {
+      vi.useRealTimers()
+      useStore.setState({ canvas: null, mountFrames: {} })
+    }
+    expect(clicked).toHaveLength(2)
+    expect(fetch).not.toHaveBeenCalled()
+    expect(wokenMounts().size).toBe(0)
+  })
+
+  it('a release called twice drops only its own lease (RC-448)', () => {
+    const first = wakeMount('mf')
+    const second = wakeMount('mf')
+    first()
+    first()
+    expect(wokenMounts().has('mf')).toBe(true)
+    second()
+    expect(wokenMounts().size).toBe(0)
+  })
+
+  it('names a live PNG by the density the mount drew, not the one asked for (RC-448)', async () => {
+    vi.mocked(requestMountSnapshot).mockResolvedValue(png())
+    vi.stubGlobal(
+      'createImageBitmap',
+      vi.fn(async () => ({ width: mountFrame.width, height: mountFrame.height })),
+    )
+    await downloadFrameExport(mountFrame, 'png', 2)
+    expect(clicked.map((a) => a.download)).toEqual(['Live screen.png'])
+    expect(useStore.getState().notice?.text).toMatch(/draws at 1x/)
+  })
+
+  it('says the live screen did not load when there is no picture either (RC-448)', async () => {
+    vi.mocked(requestMountSnapshot).mockResolvedValue(null)
+    await downloadFrameExport(mountFrame, 'png')
+    expect(useStore.getState().notice?.text).toMatch(/did not load/)
+  })
+
+  it('on iPad says to select the frame instead of waiting for a page that cannot wake (RC-448)', async () => {
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X)', maxTouchPoints: 5 })
+    vi.mocked(requestMountSnapshot).mockResolvedValue(null)
+    useStore.setState({ canvas: { id: 'canvas', name: 'c', frames: [mountFrame] } as never, mountFrames: {} })
+    try {
+      /* real timers: a wake would outlast the test's own timeout */
+      await downloadFrameExport(mountFrame, 'png')
+    } finally {
+      useStore.setState({ canvas: null })
+    }
+    expect(useStore.getState().notice?.text).toMatch(/Hand tool/)
+    expect(wokenMounts().size).toBe(0)
+  })
+
+  it('refuses a PDF holding a live screen before asking the server (RC-448)', async () => {
+    await downloadFramesPdf('canvas', [plainFrame, mountFrame])
+    expect(fetch).not.toHaveBeenCalled()
+    expect(useStore.getState().notice?.text).toMatch(/can’t include live screens/)
   })
 
   it('is told from a plain one by its declared mount', () => {
@@ -182,5 +288,29 @@ describe('a plain frame is unchanged', () => {
     await pinFrameReference(plainFrame)
     expect(pin).toHaveBeenCalledWith('canvas', 'pf')
     expect(requestMountSnapshot).not.toHaveBeenCalled()
+  })
+})
+
+/* a browser without a WebP encoder answers PNG whatever was asked */
+describe('WebP encoding', () => {
+  function browser(side: number) {
+    vi.stubGlobal(
+      'createImageBitmap',
+      vi.fn(async () => ({ width: side, height: 10, close: () => {} })),
+    )
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,AA==')
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: () => {} } as never)
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((done) => done(png()))
+  }
+
+  it('is off, and never saves a PNG under a WebP name (RC-448)', async () => {
+    browser(10)
+    expect(canEncodeWebp()).toBe(false)
+    await expect(reencodePng(png(), 'image/webp', 0.9)).rejects.toThrow('encode failed')
+  })
+
+  it('tells a side over the format limit from a missing encoder (RC-448)', async () => {
+    browser(16_384)
+    await expect(reencodePng(png(), 'image/webp', 0.9)).rejects.toBeInstanceOf(WebpTooLargeError)
   })
 })

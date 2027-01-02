@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { Canvas, Frame } from '../shared/types'
+import { mountMarkerHtml } from '../shared/mountApps'
 
 const updateFrame = vi.fn(() => Promise.resolve())
 const deleteFrame = vi.fn(() => Promise.resolve())
@@ -24,12 +25,14 @@ vi.mock('../src/lib/api', () => ({
 vi.mock('../src/lib/posthog', () => ({ posthog: { capture: vi.fn() } }))
 vi.mock('../src/lib/frameBridge', () => ({
   requestFrame: () => Promise.resolve(null),
+  settleFrames: () => Promise.resolve([]),
   inspectElement: () => Promise.resolve({ rect: { x: 5, y: 5, width: 40, height: 20 } }),
 }))
 
 const { useStore } = await import('../src/lib/store')
 const { LayersPanel } = await import('../src/components/LayersPanel')
 const { TooltipProvider } = await import('../src/components/ui/tooltip')
+const { undo } = await import('../src/lib/history')
 
 const page = (body: string) => `<!doctype html>\n<html><head></head><body>${body}</body></html>`
 
@@ -252,5 +255,71 @@ describe('LayersPanel drag between frames', () => {
     expect(row(`new|${P}`).textContent).toContain('only')
     const order = useStore.getState().canvas!.frames.map((f) => f.id)
     expect(order[order.length - 1]).toBe('new')
+  })
+
+  const SHAPE = 'body:nth-of-type(1) > div:nth-of-type(1)'
+  const shape = (id: string, extra: Partial<Frame> = {}): Frame => ({
+    ...frameWith(
+      id,
+      page(`<div data-doop-drawing="rect" style="position:absolute">${id}</div>`).replace(
+        '<body>',
+        '<body data-doop-canvas-element="true">',
+      ),
+    ),
+    ...extra,
+  })
+  const frameIds = () => useStore.getState().canvas!.frames.map((f) => f.id)
+  const holdFrames = (...frames: Frame[]) =>
+    act(() => useStore.getState().setCanvas({ ...useStore.getState().canvas!, frames }))
+  const mount = () => frameWith('m1', mountMarkerHtml('/api/mounts/apps/demo/main/'))
+
+  it('keeps a canvas shape dropped onto a mount frame row, whose page is the live app', async () => {
+    const m1 = mount()
+    holdFrames(m1, shape('s1'))
+    dragRow(`s1|${SHAPE}`, 'm1')
+    await flush()
+    expect(frameIds()).toEqual(['m1', 's1'])
+    expect(html('m1')).toBe(m1.html)
+  })
+
+  it('keeps a picked set of canvas shapes dropped onto a mount frame row', async () => {
+    const m1 = mount()
+    holdFrames(m1, shape('s1'), shape('s2'))
+    act(() => useStore.setState({ selectedIds: ['s1', 's2'] }))
+    dragRow(`s1|${SHAPE}`, 'm1')
+    await flush()
+    expect(frameIds()).toEqual(['m1', 's1', 's2'])
+    expect(html('m1')).toBe(m1.html)
+  })
+
+  it('still restacks a canvas shape below and above a mount frame row', async () => {
+    holdFrames(mount(), shape('s1'))
+    dragRow(`s1|${SHAPE}`, 'm1', 27)
+    await flush()
+    expect(frameIds()).toEqual(['s1', 'm1'])
+    dragRow(`s1|${SHAPE}`, 'm1', 1)
+    await flush()
+    expect(frameIds()).toEqual(['m1', 's1'])
+  })
+
+  it('keeps a hidden canvas shape hidden in the frame it is dropped into, until undone', async () => {
+    holdFrames(frameWith('f2', page('<section></section>')), shape('s1', { hidden: true }))
+    dragRow(`s1|${SHAPE}`, 'f2')
+    await flush()
+    expect(frameIds()).toEqual(['f2'])
+    expect(html('f2')).toMatch(/<div[^>]*data-doop-hidden="true"[^>]*>s1<\/div>/)
+    expect(html('f2')).toMatch(/display: ?none ?!important/)
+    await act(() => undo())
+    expect(createFrame.mock.calls.at(-1)![1]).toMatchObject({ name: 's1', hidden: true })
+  })
+
+  it('keeps only the hidden member of a picked set hidden in the frame it is dropped into', async () => {
+    holdFrames(frameWith('f2', page('<section></section>')), shape('s1', { hidden: true }), shape('s2'))
+    act(() => useStore.setState({ selectedIds: ['s1', 's2'] }))
+    dragRow(`s1|${SHAPE}`, 'f2')
+    await flush()
+    expect(frameIds()).toEqual(['f2'])
+    expect(html('f2')).toMatch(/<div[^>]*data-doop-hidden="true"[^>]*>s1<\/div>/)
+    expect(html('f2')).not.toMatch(/<div[^>]*data-doop-hidden[^>]*>s2<\/div>/)
   })
 })

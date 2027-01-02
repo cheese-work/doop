@@ -1,4 +1,10 @@
+import { parsePageMount } from '../shared/mountPages.ts'
+import { clientAssets } from './clientAssets.ts'
+import { orderedSend } from './orderedSend.ts'
+import { mountCanvasView, requestView, validView, viewCookie } from './canvasView.ts'
+import { composeBroker, wireComposeEditor, composePreviews } from './composeAgent.ts'
 import { env } from './env.ts'
+import { recordPerformance, readPerformance } from './canvasPerformance.ts'
 import { readBuildStamp, readRevision } from './revision.ts'
 import packageJson from '../package.json' with { type: 'json' }
 import { sameInstanceOrigins } from '../shared/assetOrigins.ts'
@@ -151,6 +157,8 @@ import { handleMcpRequest } from './mcp.ts'
 import { mountAgentApi } from './agentApi.ts'
 import { createImportedWebpageFrame } from './webpageImport.ts'
 import { RendererBusyError } from './renderBrowser.ts'
+import { MountNotRenderableError } from './mountRender.ts'
+import { compareMountShots, recordMountShot } from './mountShots.ts'
 import { getAsset, reconcileAssetRefs, beginTicketUpload, endTicketUpload, createAsset } from './assets.ts'
 import * as ingest from './ingest.ts'
 import { configurePins, loadPins } from './framePins.ts'
@@ -166,7 +174,11 @@ import { serveIcon } from './iconProxy.ts'
 import { servePhoto } from './photoProxy.ts'
 import * as storage from './storage.ts'
 import * as github from './github.ts'
+import { landStaticRepoScreen } from './githubRecon.ts'
 import * as githubApp from './githubApp.ts'
+import * as screenBuilds from './screenBuilds.ts'
+import { forgetGithubLogin, githubLoginToken, hasGithubLogin, saveGithubLogin } from './githubLogin.ts'
+import { ComposeSaveError, composeGithubSave } from './githubComposeSave.ts'
 import { seed } from './seed.ts'
 import * as allowance from './allowance.ts'
 import { bridgeRouter } from './bridgeRoutes.ts'
@@ -353,7 +365,7 @@ function shutDown(): void {
     process.exit(0)
   }, env.SHUTDOWN_LIMIT_MS)
   stopIntake()
-  const getFrame = (id: string) => store.getFrame(id) ?? store.getDeletedFrame(id)
+  const getFrame = (id: string) => store.frameForPersistence(id)
   /* what the requests that finish meanwhile changed is written by a second flush after them */
   Promise.all([persist.flush(getFrame), requestsFinished()])
     .then(async ([waiting]) => {
@@ -448,6 +460,24 @@ function forGuest(msg: ServerMessage): ServerMessage | null {
 }
 
 const conns = new Map<WebSocket, Conn>()
+wireComposeEditor(
+  (frame, command) => {
+    const editor = room(frame.canvasId).find(
+      (c) =>
+        !c.silent &&
+        c.userId &&
+        connRole(c) === 'edit' &&
+        c.shown.has(framePageId(store.getCanvas(frame.canvasId)!, frame)) &&
+        c.ws.readyState === WebSocket.OPEN,
+    )
+    if (!editor)
+      return Promise.reject(new Error('Open the canvas as a signed-in editor with this Compose frame visible.'))
+    return composeBroker.request(frame.id, editor.ws, (requestId) =>
+      send(editor.ws, { type: 'compose:request', requestId, command }),
+    )
+  },
+  (frame, command) => broadcast(frame.canvasId, { type: 'compose:sync', command }),
+)
 
 function room(canvasId: string): Conn[] {
   return [...conns.values()].filter((c) => c.canvasId === canvasId)
@@ -467,6 +497,7 @@ function refreshPresenceImage(userId: string, image: string | undefined): void {
 /** The live role of one room connection (null once access is gone). */
 function connRole(conn: Conn): CanvasRole | null {
   const canvas = store.getCanvas(conn.canvasId)
+  if (viewSockets.has(conn.ws)) return canvas && conn.userId && canvasRole(conn.userId, canvas) ? 'view' : null
   if (!canvas) return null
   return conn.userId ? canvasRole(conn.userId, canvas) : guestCanvasRole(canvas)
 }
@@ -500,8 +531,24 @@ function sharingClosed(canvasId: string) {
 }
 workspaces.onCanvasSharingClosed(sharingClosed)
 
+const viewSockets = new WeakMap<WebSocket, string>()
 function send(ws: WebSocket, msg: ServerMessage) {
+  const viewId = viewSockets.get(ws)
+  if (viewId) {
+    const shown = msg.type === 'init' ? msg : forGuest(msg)
+    if (shown)
+      void orderedSend(ws, async () => {
+        const view = await validView(viewId)
+        if (!view) ws.close(4403, 'view expired')
+        else if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(shown))
+      }).catch(() => ws.close(4403, 'view unavailable'))
+    return
+  }
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg))
+  if (msg.type === 'init')
+    for (const history of composePreviews.values())
+      for (const command of history)
+        if (store.getFrame(command.frameId)?.canvasId === msg.canvas.id) send(ws, { type: 'compose:sync', command })
 }
 
 function broadcast(canvasId: string, msg: ServerMessage, excludeClientId?: string) {
@@ -513,9 +560,13 @@ function broadcast(canvasId: string, msg: ServerMessage, excludeClientId?: strin
     const shown = c.userId ? msg : forGuest(msg)
     if (shown) send(c.ws, forPages(c, shown, composed))
   }
+  if (msg.type === 'canvas:deleted') refreshRoomRoles(canvasId)
   if (msg.type === 'tokens') restyleForLegacy(canvasId, { tokens: true }, msg.actor)
   if (msg.type === 'component') restyleForLegacy(canvasId, { componentId: msg.id }, msg.actor)
-  if (msg.type === 'frame:deleted') for (const c of room(canvasId)) c.sent.delete(msg.frameId)
+  if (msg.type === 'frame:deleted') {
+    composePreviews.delete(msg.frameId)
+    for (const c of room(canvasId)) c.sent.delete(msg.frameId)
+  }
 }
 
 /** A frame's composed document for connections that cannot compose. Mid-stream or
@@ -708,6 +759,17 @@ setInterval(() => {
   }
 }, 5000)
 
+/* RC-647: each look follows the last, so a slow GitHub never has two running */
+function watchScreenBuilds(): void {
+  setTimeout(() => {
+    github
+      .refreshScreenBuilds((canvasId) => !!store.getCanvas(canvasId))
+      .catch((e) => console.warn('[screen-builds] could not look for new commits:', e))
+      .finally(watchScreenBuilds)
+  }, env.DOOP_BUILD_WATCH_MS).unref()
+}
+if (screenBuilds.screenBuildsOn()) watchScreenBuilds()
+
 actions.wire(broadcast, agentTouch)
 /* idle streams settle through the canvas write entry: wired here, once, rather than by
    importing it */
@@ -716,7 +778,7 @@ wireCanvasWrites()
 persist.viewAssetsThrough(composedHtml)
 /* frames rest as references into their canvas's components (server/frameRest.ts) */
 persist.restFramesThrough((canvasId) => {
-  const canvas = store.getCanvas(canvasId)
+  const canvas = store.getCanvas(canvasId) ?? store.getTrashedCanvas(canvasId)
   return storesCompactly(canvas) ? (canvas?.components ?? []) : undefined
 })
 /* after the room has been told: email for the people who were not in it */
@@ -815,7 +877,7 @@ app.get('/healthz/renderer', async (_req, res) => {
    the frame debounce and the writes behind it take (persist.settleWrites) */
 if (env.DOOP_TEST_HOOKS) {
   app.post('/test/settle-writes', async (_req, res) => {
-    await persist.settleWrites((id) => store.getFrame(id))
+    await persist.settleWrites((id) => store.frameForPersistence(id))
     res.json({ ok: true })
   })
   /* the mail sent to one address, oldest first, so a test can open the links in it. Never in
@@ -832,12 +894,13 @@ if (env.DOOP_TEST_HOOKS) {
 /* match PostHog's domains never see a request to block. Mounted       */
 /* before express.json — replay payloads are compressed binary and     */
 /* must pass through untouched. Cookies are stripped: our auth session */
-/* must not leak to a third party.                                     */
+/* must not leak to a third party, nor may Referer: it is the page     */
+/* address, which can hold a reset or invite token.                    */
 /* ------------------------------------------------------------------ */
 
 const PH_INGEST = env.POSTHOG_INGEST_HOST
 const PH_ASSETS = env.POSTHOG_ASSETS_HOST
-const PH_DROP_HEADERS = new Set(['host', 'connection', 'cookie', 'content-length', 'accept-encoding'])
+const PH_DROP_HEADERS = new Set(['host', 'connection', 'cookie', 'referer', 'content-length', 'accept-encoding'])
 
 app.use('/relay', async (req, res) => {
   /* /static/* is PostHog's CDN (lazy bundles, toolbar); everything else
@@ -898,6 +961,7 @@ function sendRenderFailure(res: express.Response, error: unknown, fallback = 're
     res.set('Retry-After', '10')
     return res.status(503).json({ error: error.message })
   }
+  if (error instanceof MountNotRenderableError) return res.status(422).json({ error: error.message })
   return res.status(500).json({ error: error instanceof Error ? error.message : fallback })
 }
 
@@ -1080,6 +1144,8 @@ app.put<{ token: string; name?: string }>(['/u/:token', '/u/:token/:name'], asyn
     endTicketUpload(token, success)
   }
 })
+
+mountCanvasView(app)
 
 /* better-auth handles /api/auth/* — mounted before express.json (it reads
    the raw body itself) and before the session gate below. Being mounted
@@ -1279,7 +1345,23 @@ app.get('/api/service/design-attestations/:id', async (req, res) => {
   if (!view) return res.status(404).json({ error: 'attestation not found' })
   res.json(view)
 })
+/* RC-503: the screen builder takes jobs and reports how they ended with its own key, which opens nothing else.
+   Before the session gate; off or without a key, the routes do not exist. */
+app.use('/api/service/screen-builds', (req, res, next) => {
+  if (!screenBuilds.screenBuildsOn()) return res.status(404).json({ error: 'not found' })
+  if (!screenBuilds.isBuilderKey(req.headers.authorization)) return res.status(401).json({ error: 'unauthorized' })
+  next()
+})
+app.post('/api/service/screen-builds/next', (_req, res) => res.json({ job: screenBuilds.takeBuild() }))
+app.post('/api/service/screen-builds/:id', (req, res) => {
+  const { state, reason } = (req.body ?? {}) as { state?: unknown; reason?: unknown }
+  if (state !== 'ready' && state !== 'failed') return res.status(400).json({ error: 'state must be ready or failed' })
+  if (!screenBuilds.reportBuild(req.params.id, state, typeof reason === 'string' ? reason : undefined))
+    return res.status(404).json({ error: 'no build of that id is waiting for a result' })
+  res.json({ ok: true })
+})
 app.use('/api', async (req, res, next) => {
+  if (requestView(req)) return next()
   try {
     const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) })
     if (!session) return res.status(401).json({ error: 'unauthorized' })
@@ -1382,6 +1464,7 @@ const HTML_FREE_CANVAS_ROUTES: readonly [method: string, path: RegExp][] = [
   ['GET', /^\/(agents|fonts|members|component-libraries|components\/[^/]+\/revisions)$/],
   ['PUT', /^\/(thumbnail|guides\/[^/]+|pages\/[^/]+\/(background|flow-start))$/],
   ['DELETE', /^\/guides\/[^/]+$/],
+  ['DELETE', /^\/$/],
   /* a canvas comment is pinned to a page point; a copy reads its own page (store.duplicatePage) */
   ['POST', /^\/(comments|pages\/[^/]+\/duplicate)$/],
 ]
@@ -1691,6 +1774,14 @@ app.get('/api/canvases/:id/skills', (req, res) => {
     addIn,
   } satisfies CanvasSkills)
 })
+app.post('/api/performance', async (req, res) => {
+  if (Buffer.byteLength(JSON.stringify(req.body ?? {})) > 4096) return res.status(413).end()
+  res.status((await recordPerformance(req.body, build.label)) ? 204 : 400).end()
+})
+app.get('/api/admin/performance', async (req, res) => {
+  if (!isAdmin(req.user)) return res.status(404).end()
+  res.json(await readPerformance())
+})
 app.use('/api/admin', adminRouter)
 app.use('/api/community', communityRouter)
 app.use('/api/automations', automationsRouter)
@@ -1980,17 +2071,45 @@ app.get('/api/home/activity', (req, res) => {
   res.json(items.slice(0, 14))
 })
 
-app.delete('/api/canvases/:id', (req, res) => {
-  const c = store.getCanvas(req.params.id)
-  if (!c) return res.status(404).json({ error: 'not found' })
-  /* only the owner (or an admin of its workspace) may delete; unclaimed
-     (legacy) canvases are reachable only by direct link and must be claimed
-     before they can be destroyed */
-  if (!c.ownerId) return res.status(403).json({ error: 'claim it first' })
-  if (!canManageCanvas(req.user!.id, c)) return res.status(403).json({ error: 'not yours' })
-  actions.deleteCanvas(c.id, actions.resolveActor({ name: req.user!.name, kind: 'user' }))
-  res.json({ ok: true })
+app.get('/api/canvas-trash', async (req, res) => {
+  const canvases = store.allTrashedCanvases().filter((c) => canManageCanvas(req.user!.id, c))
+  const sorted = canvases.sort((a, b) => b.deletedAt! - a.deletedAt!)
+  const items = sorted.map(async ({ id, name, deletedAt, deletedBy }) => ({
+    id,
+    name,
+    deletedAt,
+    deletedBy: deletedBy ? ((await getUserName(deletedBy)) ?? null) : null,
+  }))
+  res.json(await Promise.all(items))
 })
+
+function changeCanvasTrash(operation: 'trash' | 'restore' | 'purge') {
+  return async (req: express.Request<{ id: string }>, res: express.Response) => {
+    const { id } = req.params
+    const user = req.user!
+    const c = operation === 'trash' ? store.getCanvas(id) : store.getTrashedCanvas(id)
+    if (!c) return res.status(404).json({ error: 'not found' })
+    if (!canManageCanvas(user.id, c)) return res.status(403).json({ error: c.ownerId ? 'not yours' : 'claim it first' })
+    const people = [user.id, c.ownerId, ...(c.memberIds ?? [])].filter((id): id is string => !!id)
+    if (c.workspaceId) people.push(...workspaces.workspaceMemberIds(c.workspaceId))
+    const actor = userActor(req)
+    const changed =
+      operation === 'purge'
+        ? actions.deleteCanvas(id, actor)
+        : await store.setCanvasTrash(writeContextFor(actor, user.id), c, operation === 'trash' ? user.id : null)
+    if (!changed) return res.status(409).json({ error: 'canvas state changed' })
+    afterCommit(() => {
+      if (operation === 'trash') broadcast(id, { type: 'canvas:deleted' })
+      actions.broadcastLibrary(c, actor)
+      userEvents.notifyUsers(people, { type: 'canvases' })
+    })
+    res.json({ ok: true })
+  }
+}
+
+app.delete('/api/canvases/:id', changeCanvasTrash('trash'))
+app.post('/api/canvases/:id/restore', changeCanvasTrash('restore'))
+app.delete('/api/canvases/:id/forever', changeCanvasTrash('purge'))
 
 app.patch('/api/canvases/:id', (req, res) => {
   const c = requireCanvas(req, res, req.params.id, 'edit')
@@ -2163,6 +2282,35 @@ app.get('/api/canvases/:id/github/binding', async (req, res) => {
   res.json({ binding: await github.canvasBinding(c.id) })
 })
 
+/* What the picker may build: the bound repository's branches and pull requests (RC-503). */
+app.get('/api/canvases/:id/github/build-choices', async (req, res) => {
+  const c = requireDurableCanvas(req, res, req.params.id)
+  if (!c) return
+  try {
+    res.json({ choices: await github.buildChoices(c.id) })
+  } catch (e) {
+    res.status(502).json({ error: e instanceof Error ? e.message : 'could not read the repository' })
+  }
+})
+
+/* A build starts only from a signed-in person's click: owners and members (who all edit), never a share link. */
+app.post('/api/canvases/:id/github/builds', async (req, res) => {
+  const c = requireDurableCanvas(req, res, req.params.id)
+  if (!c) return
+  try {
+    res.json({ job: await github.requestScreenBuild(c.id, req.body ?? {}) })
+  } catch (e) {
+    const status = e instanceof screenBuilds.BuildRefused ? e.status : 502
+    res.status(status).json({ error: e instanceof Error ? e.message : 'could not start the build' })
+  }
+})
+
+app.get('/api/canvases/:id/github/builds', async (req, res) => {
+  const c = requireDurableCanvas(req, res, req.params.id)
+  if (!c) return
+  res.json({ jobs: await github.screenBuildJobs(c.id) })
+})
+
 app.post('/api/canvases/:id/github', async (req, res) => {
   const c = requireDurableCanvas(req, res, req.params.id)
   if (!c) return
@@ -2262,13 +2410,20 @@ app.get('/api/github/app/setup', async (req, res) => {
       `/c/${encodeURIComponent(canvasId)}?ghInstall=${encodeURIComponent(githubApp.issueInstallPass(canvasId, grants))}`,
     )
 
+  /* remember the sign-in only for the person who started it: a link carrying
+     someone else's state must not file their GitHub account under this one */
+  const keepFor = (userId: string) =>
+    req.user!.id === userId && !req.impersonatedBy
+      ? (token: githubApp.UserToken) => saveGithubLogin(userId, token)
+      : undefined
+
   /* return leg of Connect's authorize step: the installations this GitHub
      user already has go straight to the repo picker; none, on to install */
   const find = githubApp.verifyFindState(rawState)
   if (find) {
     if (!code) return fail(find.canvasId, 'GitHub authorization was cancelled — connect again when you’re ready')
     try {
-      const grants = await githubApp.userAccess(code)
+      const grants = await githubApp.userAccess(code, undefined, keepFor(find.userId))
       if (grants?.length) return succeed(find.canvasId, grants)
       if (grants) return res.redirect(githubApp.installUrl(githubApp.signInstallState(find.canvasId, find.userId)))
     } catch {
@@ -2282,7 +2437,7 @@ app.get('/api/github/app/setup', async (req, res) => {
   const oauth = githubApp.verifyOauthState(rawState)
   if (oauth) {
     try {
-      const grants = await githubApp.userAccess(code, [oauth.installationId])
+      const grants = await githubApp.userAccess(code, oauth.installationId, keepFor(oauth.userId))
       if (grants?.length) return succeed(oauth.canvasId, grants)
     } catch {
       /* fall through to the error redirect */
@@ -2299,10 +2454,13 @@ app.get('/api/github/app/setup', async (req, res) => {
   /* app already installed on that account: GitHub showed the configure
      screen and returned WITHOUT an OAuth code — bounce through authorize
      (instant for an already-authorized user) purely to get one */
-  if (!code) return res.redirect(githubApp.oauthBounceUrl(githubApp.signOauthState(state.canvasId, installationId)))
+  if (!code)
+    return res.redirect(
+      githubApp.oauthBounceUrl(githubApp.signOauthState(state.canvasId, installationId, state.userId)),
+    )
 
   try {
-    const grants = await githubApp.userAccess(code, [installationId])
+    const grants = await githubApp.userAccess(code, installationId, keepFor(state.userId))
     if (grants?.length) return succeed(state.canvasId, grants)
   } catch {
     /* fall through to the error redirect */
@@ -2315,7 +2473,47 @@ app.get('/api/canvases/:id/github/app/repos', async (req, res) => {
   if (!c) return
   const grants = githubApp.redeemInstallPass(String(req.query.pass ?? ''), c.id)
   if (!grants) return res.status(400).json({ error: 'the GitHub install handoff expired — connect again' })
-  res.json(githubApp.listReposAcross(grants))
+  res.json(grants)
+})
+
+/* A remembered sign-in becomes a pass for this canvas, built from what GitHub
+   says now. Stored presence remains available even when discovery fails. */
+app.post('/api/canvases/:id/github/app/resume', async (req, res) => {
+  const c = requireDurableCanvas(req, res, req.params.id)
+  if (!c) return
+  if (req.impersonatedBy) return res.json({ pass: null, remembered: false })
+  const presence = async () => ({ remembered: await hasGithubLogin(req.user!.id) })
+  if (!githubApp.appEnabled()) return res.json({ pass: null, ...(await presence()) })
+  try {
+    const token = await githubLoginToken(req.user!.id)
+    const grants = token ? await githubApp.accessOf(token) : undefined
+    res.json({ pass: grants?.length ? githubApp.issueInstallPass(c.id, grants) : null, ...(await presence()) })
+  } catch {
+    res.json({ pass: null, ...(await presence()) })
+  }
+})
+
+app.delete('/api/github/app/login', async (req, res) => {
+  await forgetGithubLogin(req.user!.id)
+  res.json({ ok: true })
+})
+
+app.post('/api/canvases/:id/github/:connId/compose/:frameId', async (req, res) => {
+  const canvas = requireCanvas(req, res, req.params.id, 'edit')
+  if (!canvas) return
+  const userId = req.user!.id
+  if (!hasDurableCanvasAccess(userId, canvas) || req.impersonatedBy)
+    return res.status(403).json({ error: 'saving requires a signed-in canvas member' })
+  const frame = canvas.frames.find((item) => item.id === req.params.frameId)
+  const connection = await github.getConnection(canvas.id, req.params.connId)
+  if (!frame || !connection) return res.status(404).json({ error: 'frame or connection not found' })
+  try {
+    res.json(await composeGithubSave(userId, connection, frame, req.body))
+  } catch (error) {
+    if (error instanceof ComposeSaveError)
+      return res.status(error.status).json({ error: error.message, branch: error.branch })
+    res.status(502).json({ error: 'Could not reach GitHub or verify the published Compose source.' })
+  }
 })
 
 app.delete('/api/canvases/:id/github/:connId', async (req, res) => {
@@ -2331,7 +2529,11 @@ app.post('/api/canvases/:id/github/:connId/analyze', async (req, res) => {
   const conn = await github.getConnection(c.id, req.params.connId)
   if (!conn) return res.status(404).json({ error: 'connection not found' })
   try {
-    res.json(await github.analyzeConnection(conn))
+    const [manifest, blocker] = await Promise.all([
+      github.analyzeConnection(conn),
+      allowance.importBlocker(req.user!.id),
+    ])
+    res.json({ ...manifest, ...blocker })
   } catch (e) {
     res.status(400).json({ error: e instanceof Error ? e.message : 'repository analysis failed' })
   }
@@ -2363,7 +2565,7 @@ async function withConnectionLock<T>(connectionId: string, fn: () => Promise<T>)
 
 app.post('/api/canvases/:id/github/:connId/import', async (req, res) => {
   const c = requireDurableCanvas(req, res, req.params.id)
-  if (!c) return
+  if (!c || !checkRole(req, res, c, 'edit')) return
   // The pilot owns this user's routing. Reject before analysis, metering or
   // queueing instead of accepting cards that its canvas-only harness cannot run.
   if (geminiCloudWorkerFor(req.user!.id)) {
@@ -2386,11 +2588,31 @@ app.post('/api/canvases/:id/github/:connId/import', async (req, res) => {
     const { screens, rejected } = rawScreens.length
       ? github.matchSelection((await github.analyzeConnection(conn)).screens, rawScreens)
       : { screens: [], rejected: [] }
-    const input = { connectionId: conn.id, repo: conn.repo, screens, designSystem }
+    const staticScreens = screens.filter((screen) => screen.source === 'static')
+    const input = {
+      connectionId: conn.id,
+      repo: conn.repo,
+      screens: screens.filter((screen) => screen.source !== 'static'),
+      designSystem,
+    }
+    const frames: string[] = []
+    const failures: { route: string; error: string }[] = []
     /* plan → gate → queue runs one import at a time per connection, so two
        overlapping imports of the same screens cannot both pass the plan and
        both pay while only one queues */
     const outcome = await withConnectionLock(conn.id, async () => {
+      const actor = userActor(req)
+      for (const screen of staticScreens) {
+        try {
+          const frame = await landStaticRepoScreen(c.id, conn, screen, actor)
+          frames.push(frame.id)
+        } catch (e) {
+          failures.push({ route: screen.route, error: e instanceof Error ? e.message : 'import failed' })
+        }
+      }
+      if (frames.length) github.markSynced(conn.id)
+      if (staticScreens.length && !input.screens.length && !designSystem) return { cards: [] as string[] }
+
       const planned = actions.planRepoCards(c.id, input).length
       const waiting = actions
         .waitingOutsideCards(c.id, req.user!.id)
@@ -2419,14 +2641,18 @@ app.post('/api/canvases/:id/github/:connId/import', async (req, res) => {
       }
       return { limit: gate }
     })
-    if (outcome.limit)
+    if (outcome.limit && !staticScreens.length)
       return res
         .status(403)
         .json({ error: 'resident_limit', used: outcome.limit.used, limit: outcome.limit.limit, reason: 'repo-import' })
     res.json({
-      cards: outcome.cards,
+      cards: outcome.cards ?? [],
       rejected,
-      runner: await importRunner(req.user!.id, !!outcome.outside),
+      ...(staticScreens.length ? { frames, failures } : {}),
+      ...(outcome.limit ? { needsAgent: true } : {}),
+      ...(!outcome.limit && (!staticScreens.length || outcome.cards?.length || outcome.handedOver || outcome.outside)
+        ? { runner: await importRunner(req.user!.id, !!outcome.outside) }
+        : {}),
       ...(outcome.handedOver ? { handedOver: outcome.handedOver } : {}),
     })
   } catch (e) {
@@ -2683,7 +2909,12 @@ app.put('/api/canvases/:id/pages', (req, res) => {
   if (canvas.frames.some((f) => !pages.some((p) => p.id === (f.pageId ?? firstId)))) {
     return res.status(400).json({ error: 'Move the frames to another page before deleting this page.' })
   }
-  const clean = pages.map((p) => ({ id: p.id, name: p.name.trim() }))
+  const clean = pages.map((p) => {
+    const mount: unknown = p.mount
+    return { id: p.id, name: p.name.trim(), mount: parsePageMount(mount) }
+  })
+  if (clean.some((p, i) => pages[i]?.mount !== undefined && !p.mount))
+    return res.status(400).json({ error: 'Invalid page source.' })
   const actor = userActor(req)
   res.json(actions.setCanvasPages(canvas.id, clean, actor))
 })
@@ -3936,6 +4167,25 @@ app.delete(
   }),
 )
 
+const PNG_MAGIC = Buffer.from('89504e470d0a1a0a', 'hex')
+app.post('/api/frames/:id/mount-shots', express.raw({ type: 'image/png', limit: '4mb' }), async (req, res) => {
+  const frame = requireFrame(req, res, req.params.id as string, 'edit')
+  if (!frame) return
+  const { mountUrl, buildId } = req.query
+  const png: unknown = req.body
+  if (!Buffer.isBuffer(png) || !png.subarray(0, 8).equals(PNG_MAGIC) || typeof mountUrl !== 'string')
+    return res.status(400).json({ error: 'send a PNG with its mountUrl' })
+  if (!(await recordMountShot(frame, mountUrl, typeof buildId === 'string' ? buildId : '', png)))
+    return res.status(409).json({ error: 'the frame no longer shows that mount or build' })
+  res.json({ ok: true })
+})
+
+app.get('/api/frames/:id/mount-shots', async (req, res) => {
+  const frame = requireFrame(req, res, req.params.id, 'view')
+  if (!frame) return
+  res.json(await compareMountShots(frame))
+})
+
 /* design history: the states a frame had before later edits replaced them,
    newest first and without HTML; one version in full; restore (same
    permission model as editing — anyone with access to the canvas) */
@@ -4376,7 +4626,12 @@ app.post<{ id: string }>(
     /* Validate before consuming a rate-limit slot — typos shouldn't burn quota. */
     assertPublicHttpUrl(url)
     if (!takeImportSlot(req.user!.id)) return res.status(429).json({ error: 'too many imports — wait a minute' })
-    const { frame } = await createImportedWebpageFrame({ canvasId: canvas.id, url, actor: userActor(req) })
+    const { frame } = await createImportedWebpageFrame({
+      canvasId: canvas.id,
+      url,
+      actor: userActor(req),
+      mountPolicy: false,
+    })
     if (!frame) return res.status(404).json({ error: 'canvas not found' })
     res.json(frame)
   }),
@@ -4462,6 +4717,35 @@ app.post('/api/feedback/:id/retry', async (req, res) => {
   res.json(actions.retryTaskFeedback(req.params.id, req.user!.name))
 })
 
+/* Browser captures use the frame's normal access gate; impersonation writes are refused above. */
+app.get('/api/frames/:id/mount-picture', async (req, res) => {
+  const frame = requireFrame(req, res, req.params.id, 'view')
+  if (!frame) return
+  const { readMountPicture } = await import('./mountPicture.ts')
+  const picture = await readMountPicture(frame).catch(() => null)
+  res.set('Cache-Control', 'private, no-store')
+  if (!picture) return res.status(404).json({ error: 'Open this canvas as an editor to capture the current build.' })
+  res.set('X-Doop-Picture-Stale', picture.newerBuild ? '1' : '0')
+  res.type('png').send(Buffer.from(picture.png, 'base64'))
+})
+app.post('/api/frames/:id/mount-picture', async (req, res) => {
+  const frame = requireFrame(req, res, req.params.id, 'edit')
+  if (!frame) return
+  const { hasDurableCanvasAccess } = await import('./access.ts')
+  if (!hasDurableCanvasAccess(req.user!.id, store.canvases.get(frame.canvasId)!))
+    return res.status(403).json({ error: 'a signed-in canvas editor is required' })
+  const { buildId, png } = req.body ?? {}
+  if (typeof buildId !== 'string' || typeof png !== 'string' || png.length > 2_800_000)
+    return res.status(400).json({ error: 'buildId and bounded PNG bytes required' })
+  try {
+    const { saveMountPicture } = await import('./mountPicture.ts')
+    await saveMountPicture(frame, buildId, Buffer.from(png, 'base64'))
+    res.json({ ok: true })
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : String(e) })
+  }
+})
+
 app.get('/api/frames/:id/screenshot.png', async (req, res) => {
   const frame = requireFrame(req, res, req.params.id, 'view')
   if (!frame) return
@@ -4501,6 +4785,7 @@ app.get('/api/canvases/:id/export.pdf', async (req, res) => {
     res.set('Cache-Control', 'no-store')
     return res.send(buf)
   } catch (e) {
+    if (e instanceof MountNotRenderableError) return res.status(422).json({ error: e.message })
     if (e instanceof pdf.PdfRendererUnavailableError) return res.status(503).json({ error: e.message })
     return sendRenderFailure(res, e, 'PDF export failed')
   }
@@ -4512,13 +4797,22 @@ app.all('/mcp', handleMcpRequest)
 
 /* OAuth discovery metadata at the root, where MCP clients look for it
    (better-auth serves these under /api/auth; we bridge the web-standard
-   handlers into Express) */
+   handlers into Express).
+
+   BETTER_AUTH_URL may be a private host that people also reach by a public one
+   listed in TRUSTED_ORIGINS, so a client that came in on a listed origin is sent
+   back to it. Any other Host gets the canonical origin, never an echo. */
+const instanceOrigins = new Set(sameInstanceOrigins(env.BETTER_AUTH_URL, env.TRUSTED_ORIGINS))
+function oauthOrigin(req: express.Request): string {
+  const asked = `${req.protocol}://${req.get('host')}`
+  return instanceOrigins.has(asked) ? asked : env.BETTER_AUTH_URL
+}
 function bridge(handler: (req: globalThis.Request) => Promise<globalThis.Response>) {
   return async (req: express.Request, res: express.Response) => {
     const out = await handler(new globalThis.Request(`${req.protocol}://${req.get('host')}${req.originalUrl}`))
     res.status(out.status)
     out.headers.forEach((v, k) => res.setHeader(k, v))
-    res.send(await out.text())
+    res.send((await out.text()).replaceAll(env.BETTER_AUTH_URL, oauthOrigin(req)))
   }
 }
 app.get('/.well-known/oauth-authorization-server', (req, res) => bridge(oAuthDiscoveryMetadata(auth))(req, res))
@@ -4530,15 +4824,17 @@ app.get('/.well-known/openid-configuration', (req, res) => bridge(oAuthDiscovery
 /* Protected-resource metadata must name the exact endpoint the CLIENT
    connected to (RFC 9728 §3.3 — strict clients such as Muse reject a `resource`
    that differs from the URL they called, so it is `<origin>/mcp`, never the bare
-   origin), while the authorization server stays on the canonical origin. In dev
+   origin), while the authorization server is the origin the client came in on
+   when the instance lists it (oauthOrigin), else the canonical one. In dev
    the app may be reached via :4300, :4301 (vite port bump) or :4400 — all must
    validate, so the origin is echoed from the request. Both well-known paths
    serve the same document, the shape Linear ships. */
 function protectedResourceMetadata(req: express.Request, res: express.Response) {
+  const origin = oauthOrigin(req)
   res.json({
     resource: `${req.protocol}://${req.get('host')}/mcp`,
-    authorization_servers: [env.BETTER_AUTH_URL],
-    jwks_uri: `${env.BETTER_AUTH_URL}/api/auth/mcp/jwks`,
+    authorization_servers: [origin],
+    jwks_uri: `${origin}/api/auth/mcp/jwks`,
     scopes_supported: ['openid', 'profile', 'email', 'offline_access'],
     bearer_methods_supported: ['header'],
     resource_signing_alg_values_supported: ['RS256'],
@@ -4565,17 +4861,33 @@ app.get('/sitemap.xml', (_req, res) => {
 /* production: serve the built client */
 if (env.isProduction) {
   const dist = path.join(process.cwd(), 'dist')
+  app.use('/assets', clientAssets(dist))
   app.use(express.static(dist))
   /* a missing bundle or source map is a 404, not the app shell: HTML served
      as a .js or .map breaks module loads and source map resolution */
   app.get('/assets/{*splat}', (_req, res) => res.sendStatus(404))
   /* Safari reads Smart App Banners from the initial document, before React
      mounts. The native app checks the canvas link against its signed-in server. */
+  const overview = env.DOOP_FC001_OVERVIEW_FILE
+    ? await import('./fc001Overview.ts')
+        .then(({ createFc001Overview }) => createFc001Overview(env.DOOP_FC001_OVERVIEW_FILE!))
+        .catch(() => {
+          console.warn('[fc001-overview] manifest unavailable or invalid')
+        })
+    : undefined
   let canvasIndex: string | undefined
   app.get('/c/:canvasId', (req, res) => {
     canvasIndex ??= readFileSync(path.join(dist, 'index.html'), 'utf8')
     const content = canvasAppBanner(req.params.canvasId, new URL(env.BETTER_AUTH_URL).origin)
-    res.type('html').send(canvasIndex.replace('</head>', `<meta name="apple-itunes-app" content="${content}"></head>`))
+    const shell = canvasIndex.replace('</head>', `<meta name="apple-itunes-app" content="${content}"></head>`)
+    if (overview && req.params.canvasId === overview.canvasId && !req.originalUrl.includes('?')) {
+      res.set('Cache-Control', 'private, no-store')
+      return overview
+        .html(req, shell)
+        .catch(() => undefined)
+        .then((html) => res.type('html').send(html ?? shell))
+    }
+    return res.type('html').send(shell)
   })
   /* `root`: Express 5 refuses a file under a dot folder, and only the part below the root is checked */
   app.get('/{*splat}', (_req, res) => res.sendFile('index.html', { root: dist }))
@@ -4644,8 +4956,9 @@ function joinAsGuest(
   pageId: string | undefined,
   onDemand: boolean,
   composes: boolean,
+  scopedUserId?: string,
 ) {
-  const role = canvas && guestCanvasRole(canvas)
+  const role = canvas && (scopedUserId ? (canvasRole(scopedUserId, canvas) ? 'view' : null) : guestCanvasRole(canvas))
   if (!canvas || !role || !pageId) {
     ws.close(4401, 'unauthorized')
     return
@@ -4659,6 +4972,7 @@ function joinAsGuest(
     canvasId,
     presence,
     silent: true,
+    userId: scopedUserId,
     pages: new Set(opened.loadedPageIds),
     joinedPages: new Set(canvasPages(canvas).map((page) => page.id)),
     shown: new Set([pageId]),
@@ -4683,6 +4997,7 @@ function joinAsGuest(
     comments: [],
     decisions: [],
     proposals: [],
+    streams: actions.openStreams(canvas.frames),
     selfColor: presence.color,
     serverBuild: BUILD_ID,
   })
@@ -4716,15 +5031,58 @@ function clientMessage(ws: WebSocket, raw: WebSocket.RawData): ClientMessage | u
 }
 
 wss.on('connection', (ws, upgradeReq) => {
+  const capabilityId = viewCookie(upgradeReq.headers)
+  if (capabilityId) {
+    const expiry = setInterval(() => {
+      void validView(capabilityId)
+        .then((view) => {
+          if (!view) ws.close(4403, 'view expired')
+        })
+        .catch(() => ws.close(4403, 'view unavailable'))
+    }, 1000)
+    ws.once('close', () => clearInterval(expiry))
+  }
   /* the session cookie rides the upgrade request; resolve it once */
   const sessionPromise = auth.api.getSession({ headers: fromNodeHeaders(upgradeReq.headers) }).catch(() => null)
 
   ws.on('message', async (raw) => {
+    const capability = viewCookie(upgradeReq.headers)
+    const view = capability ? await validView(capability).catch(() => null) : null
+    if (capability && !view) {
+      ws.close(4403, 'view expired')
+      return
+    }
+    if (capability) viewSockets.set(ws, capability)
     const msg = clientMessage(ws, raw)
     if (!msg) return
     const conn = conns.get(ws)
 
     if (msg.type === 'join') {
+      if (view) {
+        if (msg.canvasId !== view.canvasId) {
+          ws.close(4403, 'no access')
+          return
+        }
+        let canvas = store.getCanvas(msg.canvasId)
+        if (!canvas) {
+          ws.close(4403, 'no access')
+          return
+        }
+        const pageId = joinPage(canvas, msg)
+        if (!(await loadForJoin(ws, msg.canvasId, pageId, msg.pagesOnDemand === true))) return
+        canvas = store.getCanvas(msg.canvasId)
+        joinAsGuest(
+          ws,
+          msg.canvasId,
+          msg.clientId,
+          canvas,
+          pageId,
+          msg.pagesOnDemand === true,
+          msg.composesFrames === true,
+          view.userId,
+        )
+        return
+      }
       const session = await sessionPromise
       let canvas = store.getCanvas(msg.canvasId)
       const onDemand = msg.pagesOnDemand === true
@@ -4813,6 +5171,7 @@ wss.on('connection', (ws, upgradeReq) => {
         comments: actions.getComments(msg.canvasId),
         decisions: actions.getDecisions(msg.canvasId),
         proposals: actions.getProposals(msg.canvasId),
+        streams: actions.openStreams(canvas.frames),
         selfColor: presence.color,
         serverBuild: BUILD_ID,
       })
@@ -4860,6 +5219,9 @@ wss.on('connection', (ws, upgradeReq) => {
     if (!roleAllows(role, roomMessageNeeds(msg))) return
 
     switch (msg.type) {
+      case 'compose:reply':
+        composeBroker.reply(msg.requestId, ws, msg.payload)
+        break
       case 'cursor':
         presence.cursor = { x: msg.x, y: msg.y }
         broadcast(canvasId, { type: 'cursor', clientId: presence.clientId, x: msg.x, y: msg.y }, presence.clientId)

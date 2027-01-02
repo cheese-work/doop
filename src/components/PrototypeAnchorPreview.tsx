@@ -99,19 +99,22 @@ function AnchorBox({
     e.currentTarget.setPointerCapture(e.pointerId)
     setDrag({ startX: e.clientX, startY: e.clientY, x: offset.x, y: offset.y })
   }
+  /* from the event, not from `drag`: the last move may not have rendered yet */
+  function offsetAt(e: ReactPointerEvent<HTMLDivElement>, from: { startX: number; startY: number }) {
+    const z = useStore.getState().viewport.zoom
+    return {
+      x: Math.round(offset.x + (e.clientX - from.startX) / z),
+      y: Math.round(offset.y + (e.clientY - from.startY) / z),
+    }
+  }
   function onPointerMove(e: ReactPointerEvent<HTMLDivElement>) {
     if (!drag) return
-    const z = useStore.getState().viewport.zoom
-    setDrag({
-      ...drag,
-      x: Math.round(offset.x + (e.clientX - drag.startX) / z),
-      y: Math.round(offset.y + (e.clientY - drag.startY) / z),
-    })
+    setDrag({ ...drag, ...offsetAt(e, drag) })
   }
   function onPointerUp(e: ReactPointerEvent<HTMLDivElement>) {
     if (!drag) return
     e.stopPropagation()
-    const next = { x: drag.x, y: drag.y }
+    const next = offsetAt(e, drag)
     setDrag(null)
     if (next.x === offset.x && next.y === offset.y) return
     const live = useStore.getState().canvas?.frames.find((f) => f.id === frame.id) ?? frame

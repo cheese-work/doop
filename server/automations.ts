@@ -13,7 +13,7 @@ import { getUserName, isBanned } from './auth.ts'
 import { normalizePipeline, roleName } from '../shared/agents.ts'
 import { rosterFor } from './customAgents.ts'
 import type { AgentTask } from '../shared/types.ts'
-import { env } from './env.ts'
+import { canvasLink } from './links.ts'
 import {
   MAX_NAME,
   automationQueuedBy,
@@ -320,7 +320,7 @@ async function pullInto(row: AutomationRow, step: Extract<Step, { type: 'pull' }
   }
 }
 
-const canvasUrl = (id: string) => `${env.BETTER_AUTH_URL}/c/${encodeURIComponent(id)}`
+const canvasUrl = (id: string) => canvasLink(encodeURIComponent(id))
 const frameUrl = (canvasId: string, id: string) => `${canvasUrl(canvasId)}?frame=${encodeURIComponent(id)}`
 
 function sourceIsCurrent(source: ApprovedSource): boolean {

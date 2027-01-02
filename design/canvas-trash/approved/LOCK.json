@@ -1,0 +1,179 @@
+{
+  "provider": "doop",
+  "canvas_or_project_id": "TgQKWNP_e3",
+  "page_id": "GObjWxBIpA",
+  "direction": "B",
+  "version": 2,
+  "index": {
+    "frame_id": "avL1sq8oqL",
+    "updatedAt": "2026-12-28T15:41:33.566Z"
+  },
+  "issue": "RC-1036",
+  "implementation": "RC-1026",
+  "selection_id": "01a2bd61-6a4e-7594-892c-df78a553d4bd",
+  "ux_verdict_id": "01a2bd59-0867-71a9-92cb-4da96b2b83f5",
+  "ux_review_export_sha256": "d7da5ad8c3da680bd5db6ee20a2f2293b7b501bbd74ee0f0b24c6dc796b114bc",
+  "screens": [
+    {
+      "screen": "RC-1036 · Trash states · 1440 and 390",
+      "frame_id": "qw9PEjh2eU",
+      "file": "trash-states-1440-and-390.html",
+      "updatedAt": "2026-12-28T15:41:33.007Z",
+      "content_sha256": "42984af1af9c59b67bb478ce33bd0b0ebcdef88dc0d56c033c1a4f50c2e8d50f"
+    },
+    {
+      "screen": "RC-1036 · Trash states · doc",
+      "frame_id": "psd_YG4YSY",
+      "file": "screens/trash-states.md",
+      "updatedAt": "2026-12-28T15:29:25.867Z",
+      "content_sha256": "95ef3c0a33c8b4f79882a023c586be052ee38ad98a1a69707911bf5ff30a93c2"
+    },
+    {
+      "screen": "B · Home · 1440",
+      "frame_id": "K-O6Utvr1K",
+      "file": "home-1440.html",
+      "updatedAt": "2026-12-28T15:28:34.338Z",
+      "content_sha256": "5ae7ec4cb0c411533a079df732a2d6f8d45fd96bde783f93996c9f635c2c80d5"
+    },
+    {
+      "screen": "B · Home · 390",
+      "frame_id": "HFSVSiDSlw",
+      "file": "home-390.html",
+      "updatedAt": "2026-12-28T10:19:56.468Z",
+      "content_sha256": "d47090bfa47da416df1e10aaa8ee3592d2907016165420b17cdad047aedd8999"
+    },
+    {
+      "screen": "B · Home · doc",
+      "frame_id": "YU1PJi51vL",
+      "file": "screens/home.md",
+      "updatedAt": "2026-12-28T10:27:23.817Z",
+      "content_sha256": "3272082c14a98b1b51859c80ec6d5f31263e0e9644f1a7765e3b070e898c9f1d"
+    },
+    {
+      "screen": "B · Canvas menu · 1440",
+      "frame_id": "nKTxJ7BhOl",
+      "file": "canvas-menu-1440.html",
+      "updatedAt": "2026-12-28T10:21:49.148Z",
+      "content_sha256": "73fca2e96cb16fff889fa34cfb54372bbc00d1692895f0c6fca954117a41a0e1"
+    },
+    {
+      "screen": "B · Canvas menu · 390",
+      "frame_id": "emNoMBRKUL",
+      "file": "canvas-menu-390.html",
+      "updatedAt": "2026-12-28T10:19:59.803Z",
+      "content_sha256": "db4cc51ceee288238f520f40af038d756f22b08544122578059e5de38da20929"
+    },
+    {
+      "screen": "B · Canvas menu · doc",
+      "frame_id": "h7LPvKMOom",
+      "file": "screens/canvas-menu.md",
+      "updatedAt": "2026-12-28T10:27:24.243Z",
+      "content_sha256": "e49d5ca0347236f579f85a8759c273e774646e3b0ca4273648e95dc64d579846"
+    },
+    {
+      "screen": "B · Move to Trash confirmation · 1440",
+      "frame_id": "D4XkYfaAIK",
+      "file": "move-to-trash-confirmation-1440.html",
+      "updatedAt": "2026-12-28T10:21:49.930Z",
+      "content_sha256": "33462facf5d61421846c99e8263ee24258fa07c4d232b8b5cf36e36cde0f3b40"
+    },
+    {
+      "screen": "B · Move to Trash confirmation · 390",
+      "frame_id": "hN5MKYhHny",
+      "file": "move-to-trash-confirmation-390.html",
+      "updatedAt": "2026-12-28T10:19:59.068Z",
+      "content_sha256": "e2aec186affd397abc9516566946f94fdb789b1d44c02c5593395ed896242ed8"
+    },
+    {
+      "screen": "B · Move to Trash confirmation · doc",
+      "frame_id": "4TvXcYyJYA",
+      "file": "screens/move-to-trash-confirmation.md",
+      "updatedAt": "2026-12-28T10:29:49.962Z",
+      "content_sha256": "28214703cd849f7aaa244690a5b6f366bf4bf08b8e119568b7af8ea30e03d099"
+    },
+    {
+      "screen": "B · Move to Trash feedback · 1440",
+      "frame_id": "GkWGZpTFOE",
+      "file": "move-to-trash-feedback-1440.html",
+      "updatedAt": "2026-12-28T15:28:35.349Z",
+      "content_sha256": "f266b0261798273ad63277051f072e397c1fba087a54647fe5db57dab749b384"
+    },
+    {
+      "screen": "B · Move to Trash feedback · 390",
+      "frame_id": "0nc3DSngcA",
+      "file": "move-to-trash-feedback-390.html",
+      "updatedAt": "2026-12-28T10:21:51.697Z",
+      "content_sha256": "912f04b238c437f874b4dff8c3964e41100c3e41f0ea4b2f6fa9ada1f1a18d3a"
+    },
+    {
+      "screen": "B · Move to Trash feedback · doc",
+      "frame_id": "be5aDba2LY",
+      "file": "screens/move-to-trash-feedback.md",
+      "updatedAt": "2026-12-28T10:27:24.821Z",
+      "content_sha256": "32c1a8fece9dce62a4f7af4fa517c263b903d34912ca2c05d9f1ff0049fc107e"
+    },
+    {
+      "screen": "B · Trash with a canvas · 1440",
+      "frame_id": "KJCIZ2UKOb",
+      "file": "trash-with-a-canvas-1440.html",
+      "updatedAt": "2026-12-28T10:21:47.508Z",
+      "content_sha256": "56695d0248deb0c1e5339d64af5422f682c1862e638c612d6d6c65650f760ba7"
+    },
+    {
+      "screen": "B · Trash with a canvas · 390",
+      "frame_id": "japoSj8ujv",
+      "file": "trash-with-a-canvas-390.html",
+      "updatedAt": "2026-12-28T10:19:58.015Z",
+      "content_sha256": "e859b50b5722f5fae8bbb4d33b3b98488326c277632bb3d1e1aece1a5616470d"
+    },
+    {
+      "screen": "B · Trash with a canvas · doc",
+      "frame_id": "sMEzWTBQy3",
+      "file": "screens/trash-with-a-canvas.md",
+      "updatedAt": "2026-12-28T10:27:25.219Z",
+      "content_sha256": "125ec4e4e9ce17d3ef1e24e31eb99b960bd990bff6637f12775a6251bb8c5593"
+    },
+    {
+      "screen": "B · Delete forever confirmation · 1440",
+      "frame_id": "iZaTzrBsNa",
+      "file": "delete-forever-confirmation-1440.html",
+      "updatedAt": "2026-12-28T10:21:50.815Z",
+      "content_sha256": "2ed85fbe654e70b195731a20021cc693be2496e17320126248c9665b6baadbc7"
+    },
+    {
+      "screen": "B · Delete forever confirmation · 390",
+      "frame_id": "aSuBMGWoth",
+      "file": "delete-forever-confirmation-390.html",
+      "updatedAt": "2026-12-28T10:21:53.514Z",
+      "content_sha256": "ad87120a22cd801775845c776939cd01add7560d15eb05ef0268ba2bc01c39a9"
+    },
+    {
+      "screen": "B · Delete forever confirmation · doc",
+      "frame_id": "4etRKL2toR",
+      "file": "screens/delete-forever-confirmation.md",
+      "updatedAt": "2026-12-28T10:27:25.500Z",
+      "content_sha256": "763eab08fa0f4c4ddc2567cbf96891ce4ca9931cce8f3459216cc87c42fa9db9"
+    },
+    {
+      "screen": "B · Empty Trash · 1440",
+      "frame_id": "SJKcu-nt0v",
+      "file": "empty-trash-1440.html",
+      "updatedAt": "2026-12-28T10:21:48.355Z",
+      "content_sha256": "5604170946b61211d21b6fd4b8915bb463326519c26cb9156a6331617601bcc0"
+    },
+    {
+      "screen": "B · Empty Trash · 390",
+      "frame_id": "ROOokvOgPK",
+      "file": "empty-trash-390.html",
+      "updatedAt": "2026-12-28T10:21:52.681Z",
+      "content_sha256": "4bebe6428479b5352d42c5dcfcb96454258a0330f5ca19c07313a4f6af7961b3"
+    },
+    {
+      "screen": "B · Empty Trash · doc",
+      "frame_id": "iCNdBf-LIp",
+      "file": "screens/empty-trash.md",
+      "updatedAt": "2026-12-28T10:27:25.788Z",
+      "content_sha256": "58e3d4787ac8d3f7760a8111edfe7f242d29bfd06a06edf7304063b7146c4555"
+    }
+  ]
+}

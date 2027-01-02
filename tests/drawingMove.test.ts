@@ -13,6 +13,7 @@ const { useStore } = await import('../src/lib/store')
 const { clearHistory, undo, redo } = await import('../src/lib/history')
 const { drawingDocument, pathDrawing, saveDrawing } = await import('../src/lib/drawing')
 const { drawingDropFrame, movableDrawing, moveDrawing } = await import('../src/lib/drawingMove')
+const { mountMarkerHtml } = await import('../shared/mountApps')
 const parse = (html: string) => new DOMParser().parseFromString(html, 'text/html')
 const rect = { x: 230, y: 160, width: 80, height: 80 }
 const base: Frame = {
@@ -241,6 +242,32 @@ describe('moving drawings between frames and canvas', () => {
     expect(drawingDropFrame({ x: 300, y: 200 }, shape.id)?.id).toBe(base.id)
     useStore.getState().setActivePage('second')
     expect(drawingDropFrame({ x: 300, y: 200 }, shape.id)).toBeNull()
+  })
+
+  it('refuses a mounted screen as a destination, as the drop target and on save (RC-476)', async () => {
+    const mounted = { ...base, html: mountMarkerHtml('/api/mounts/apps/demo/index.html') }
+    const under = { ...base, id: 'under' }
+    useStore.getState().upsertFrame(under)
+    useStore.getState().upsertFrame({ ...mounted, createdAt: 1 })
+    /* the frame underneath is hidden by the screen: it is not the target either */
+    expect(drawingDropFrame({ x: 250, y: 150 }, shape.id)).toBeNull()
+    await moveDrawing(shape, undefined, rect, mounted.id)
+    expect(api.updateFrame).not.toHaveBeenCalled()
+    expect(api.deleteFrame).not.toHaveBeenCalled()
+    expect(frames().find((f) => f.id === shape.id)).toEqual(shape)
+    expect(useStore.getState().notice?.text).toContain('destination frame')
+  })
+
+  it('brings a shape left on the canvas over a mounted screen in front of it, in one undo step (RC-476)', async () => {
+    const mounted = { ...base, createdAt: 1, html: mountMarkerHtml('/api/mounts/apps/demo/index.html') }
+    useStore.getState().upsertFrame(mounted)
+    db.set(mounted.id, mounted)
+    await moveDrawing(shape, undefined, rect)
+    expect(frames().map((f) => f.id)).toEqual(['target', 'shape'])
+    expect(api.updateFrame).toHaveBeenCalledTimes(1)
+    await undo()
+    expect(frames().map((f) => f.id)).toEqual(['shape', 'target'])
+    expect(frames()[0]).toMatchObject({ x: 0, y: 0 })
   })
 
   it('keeps the original on a failed destination save, and rolls back a failed source removal', async () => {

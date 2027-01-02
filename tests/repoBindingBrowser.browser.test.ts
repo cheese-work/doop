@@ -55,7 +55,10 @@ function measure(page: Page) {
     const binding = document.querySelector('[data-testid="repo-binding"]')
     if (!shown(binding)) return { barBoxes, binding: null }
     const panel = binding.closest('[data-slot="panel"]')
-    const siblings = [...(binding.parentElement?.children ?? [])]
+    /* the panel's own parts, and whatever shares the reserve with the binding */
+    const reserve = binding.parentElement
+    const siblings = [...(reserve?.parentElement?.children ?? []), ...(reserve?.children ?? [])]
+      .filter((el) => el !== reserve)
       /* in-flow parts only: the resize grip lies over the panel's edge by design */
       .filter((el) => el !== binding && shown(el) && getComputedStyle(el).position !== 'absolute')
       .map((el, i) => box(`panel part ${i}`, el))
@@ -113,6 +116,7 @@ describe.skipIf(!findBrowserPath())('the GitHub binding on the canvas page', () 
     expect(binding, 'the binding shows').not.toBeNull()
     expect(binding.inBar).toBe(false)
     for (const b of bound.barBoxes) expect(overlaps(binding.box, b), `binding overlaps ${b.name}`).toBe(false)
+    expect(binding.siblings.length).toBeGreaterThan(0)
     for (const b of binding.siblings) expect(overlaps(binding.box, b), `binding overlaps ${b.name}`).toBe(false)
     expect(binding.panel).not.toBeNull()
     expect(binding.box.left).toBeGreaterThanOrEqual(binding.panel!.left)
@@ -120,6 +124,27 @@ describe.skipIf(!findBrowserPath())('the GitHub binding on the canvas page', () 
     expect(binding.box.bottom).toBeLessThanOrEqual(binding.panel!.bottom)
     expectWholeAndAligned(binding)
   })
+
+  it.each([1024, 1280, 1440])(
+    'keeps the footer inside the panel under the largest Pages split at %ipx',
+    async (width) => {
+      const page = await pages.open()
+      page.setDefaultTimeout(10_000)
+      await page.setViewport({ width, height: 900 })
+      const frames = [canvasFrame({ id: 'f', name: 'Home', x: 0, y: 0, width: 390, height: 844 })]
+      const many = { pages: Array.from({ length: 30 }, (_, i) => ({ id: `p${i}`, name: `Page ${i}` })) }
+      await openCanvasPage(page, frames, '', many, { '/api/canvases/c/github/binding': bindingAnswer() })
+      await page.waitForSelector('[data-testid="repo-binding"]')
+      await (await page.$('[data-slot="pages-split"]'))!.focus()
+      await page.keyboard.press('End')
+      await new Promise((r) => setTimeout(r, 300))
+      const binding = (await measure(page)).binding!
+      expect(binding.box.bottom).toBeLessThanOrEqual(binding.panel!.bottom)
+      expect(binding.siblings.length).toBeGreaterThan(0)
+      for (const b of binding.siblings) expect(overlaps(binding.box, b), `binding overlaps ${b.name}`).toBe(false)
+    },
+    20_000,
+  )
 
   it('closes the Layers sheet on a phone, every value whole', async () => {
     const page = await pages.open()
@@ -143,6 +168,7 @@ describe.skipIf(!findBrowserPath())('the GitHub binding on the canvas page', () 
     await new Promise((r) => setTimeout(r, 300))
     const binding = (await measure(page)).binding!
     expect(binding, 'the binding shows').not.toBeNull()
+    expect(binding.siblings.length).toBeGreaterThan(0)
     for (const b of binding.siblings) expect(overlaps(binding.box, b), `binding overlaps ${b.name}`).toBe(false)
     expect(binding.box.bottom).toBeLessThanOrEqual(binding.panel!.bottom)
     expectWholeAndAligned(binding)

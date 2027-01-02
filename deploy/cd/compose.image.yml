@@ -5,3 +5,6 @@ services:
   app:
     image: ${DOOP_IMAGE:?set by deploy/cd/c00.sh}
     pull_policy: never
+    environment:
+      CANVAS_PERFORMANCE_READER_IDS: ${CANVAS_PERFORMANCE_READER_IDS:-}
+      CANVAS_VIEW_ORIGIN: ${CANVAS_VIEW_ORIGIN:-https://congvc-c00.taila6fa8a.ts.net:34443}

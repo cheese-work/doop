@@ -17,6 +17,8 @@ export interface Frame {
   width: number
   height: number
   html: string
+  /** App and branch carried with unloaded frame metadata. */
+  mountSource?: Pick<PageMount, 'app' | 'branch'>
   createdAt: number
   updatedAt: number
   updatedBy: string
@@ -38,6 +40,8 @@ export interface Frame {
   lockedBy?: string
   lockedAt?: number
   lockReason?: string
+  /** Why an agent created this HTML frame for something other than an app screen. */
+  nonScreenReason?: string
   /** Stacking order on its page (back to front; see shared/frameStack.ts).
    *  Unset on frames made before stacking existed: they stack by createdAt. */
   z?: number
@@ -120,6 +124,21 @@ export interface SnapshotFrame {
   htmlBytes: number
 }
 
+/** One side of a mounted screen's before/after: a PNG (base64) a browser drew of one build. */
+export interface MountShotSide {
+  png: string
+  takenAt: number
+  buildId: string
+}
+
+export interface MountComparison {
+  changed: boolean
+  change?: string
+  before: MountShotSide | null
+  after: MountShotSide | null
+  reason?: string
+}
+
 /** A named snapshot of a whole page. Every snapshot is pinned: nothing prunes
  *  it, whatever the 50-per-frame autosave history does. */
 export interface PageSnapshot {
@@ -132,6 +151,13 @@ export interface PageSnapshot {
   authorKind?: ActorKind
   createdAt: number
   frames: SnapshotFrame[]
+}
+
+export interface TrashedCanvas {
+  id: string
+  name: string
+  deletedAt: number
+  deletedBy: string | null
 }
 
 export interface CanvasMeta {
@@ -185,7 +211,15 @@ export interface CommunityItem {
   frames: { id: string; name: string; width: number; height: number }[]
 }
 
+export interface PageMount {
+  kind: 'branch' | 'flow'
+  app: string
+  branch: string
+}
+
 export interface CanvasPageInfo {
+  /** The app and branch recorded when a branch page or custom flow is created. */
+  mount?: PageMount
   id: string
   name: string
   /** the frame this page's prototype flow starts on (shared/prototype.ts).
@@ -228,6 +262,8 @@ export interface CanvasGuide {
 }
 
 export interface Canvas {
+  deletedAt?: number
+  deletedBy?: string
   id: string
   name: string
   ownerId?: string
@@ -821,6 +857,7 @@ export type ClientMessage =
   | { type: 'cursor'; x: number; y: number }
   | { type: 'viewport'; viewport: PeerViewport }
   /** this client's mount frame reported a new interaction session (shared/mountSession.ts) */
+  | { type: 'compose:reply'; requestId: string; payload: string }
   | { type: 'mountSession'; frameId: string; session: string | null }
   | { type: 'editing'; frameId: string | null }
   | { type: 'frame:drag'; frameId: string; x: number; y: number; width: number; height: number; rotation?: number }
@@ -839,6 +876,8 @@ export type ServerMessage =
       comments: ElementComment[]
       decisions: DesignDecision[]
       proposals: MemoryProposal[]
+      /** frames an agent is writing right now: their `frame:streaming` went out before this join */
+      streams?: { frameId: string; actor: Actor }[]
       selfColor: string
       /** id of the client bundle the server is serving; 'dev' outside production */
       serverBuild: string
@@ -849,6 +888,8 @@ export type ServerMessage =
   | { type: 'presence:leave'; clientId: string }
   | { type: 'cursor'; clientId: string; x: number; y: number }
   | { type: 'viewport'; clientId: string; viewport: PeerViewport }
+  | { type: 'compose:sync'; command: import('./composeAgent.ts').ComposeCommand }
+  | { type: 'compose:request'; requestId: string; command: import('./composeAgent.ts').ComposeCommand }
   | { type: 'mountSession'; clientId: string; frameId: string; session: string | null }
   | { type: 'editing'; clientId: string; frameId: string | null }
   | { type: 'status'; clientId: string; status: string | null }

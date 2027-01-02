@@ -26,7 +26,9 @@ import { store } from './store.ts'
 import { inlineDataRefusal, type Surface } from './inlineData.ts'
 import { optional, WorkBudgetError } from './workBudget.ts'
 import { WriteRefusedError } from './writeRefusal.ts'
-import { transaction } from './journal.ts'
+import { afterCommit, transaction } from './journal.ts'
+import { captureFeature } from './featureEvents.ts'
+import { isHostedScreen } from './mountCopy.ts'
 import { readableSources, runCanvasWrite, type ComponentView } from './canvasWrites.ts'
 import { updateLibraryConsumers } from './libraryUpdates.ts'
 import type { ComponentChange } from './changeChecks.ts'
@@ -235,7 +237,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
       auto_props: z.boolean().optional().describe('false = do not infer props'),
       code: codeSchema.optional(),
     },
-    async run(input, { canvas, actor }) {
+    async run(input, { canvas, actor, userId, surface }) {
       const shared = {
         name: String(input.name ?? ''),
         description: input.description as string | undefined,
@@ -257,6 +259,14 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
           actor,
           view: true,
         })
+        if (surface && canvas.frames.some(isHostedScreen)) {
+          afterCommit(() =>
+            captureFeature(userId, 'mount_html_policy', surface, {
+              outcome: 'allowed_component',
+              tool: 'create_component',
+            }),
+          )
+        }
         const { component: def, inferred } = created
         const view = viewOr(canvas, def, created.view)
         return {

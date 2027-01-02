@@ -230,11 +230,11 @@ describe('CHE-13044 S3 useLiveClientCrop', () => {
     expect(iframe().hasAttribute('data-mount-crop')).toBe(false)
   })
 
-  it('falls back to a server tile and posts no crop when the mount does not advertise viewportCrop', async () => {
+  it('asks for no server tile and posts no crop when the mount does not advertise viewportCrop', async () => {
     await open([])
     expect(crops()).toEqual([])
     expect(iframe().hasAttribute('data-mount-crop')).toBe(false)
-    expect(requested.some((u) => u.includes('tile?'))).toBe(true)
+    expect(requested.some((u) => u.includes('tile?'))).toBe(false)
   })
 
   it('posts no crop on constrained WebKit', async () => {
@@ -340,7 +340,7 @@ describe('CHE-13044 S3 useLiveClientCrop', () => {
     await settle()
     expect(host.querySelector('[data-testid="mount-crop-underlay"]')).toBeNull()
   })
-  it('goes back to a server tile when the crop budget refuses it, and to the crop when room frees', async () => {
+  it('asks for no server tile when the crop budget refuses it, and to the crop when room frees', async () => {
     /* another frame holds nearly all of the 48 MP budget */
     useStore.setState((st) => ({ mountFrames: { ...st.mountFrames, hog: emptyMountState(URL_) } }))
     useStore.getState().patchMountFrame('hog', { capabilities: ['viewportCrop'] })
@@ -360,8 +360,7 @@ describe('CHE-13044 S3 useLiveClientCrop', () => {
     expect(crops()).toEqual([])
     expect(iframe().hasAttribute('data-mount-crop')).toBe(false)
     await settle(600)
-    /* the tile path is back for this frame */
-    expect(requested.some((u) => u.includes('tile?'))).toBe(true)
+    expect(requested.some((u) => u.includes('tile?'))).toBe(false)
 
     act(() => {
       setMountViewportCrop('hog', null)

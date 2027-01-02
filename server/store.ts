@@ -288,6 +288,7 @@ function markRenderRev(def: ComponentDef, replaced: ComponentDef | undefined) {
 
 class Store {
   canvases = new Map<string, Canvas>()
+  private trashedCanvases = new Map<string, Canvas>()
   private frameIndex = new Map<string, string>() // frameId -> canvasId
   /** the page copy in flight per canvas, so the next one waits for it */
   private pageCopies = new Map<string, Promise<unknown>>()
@@ -304,6 +305,7 @@ class Store {
   private inUse: (canvasId: string) => boolean | ReadonlySet<string> = () => false
   /** told when a page's frame HTML leaves memory (wired by index.ts: the room) */
   private pageDropped: (canvasId: string, pageId: string) => void = () => {}
+  private canvasTrashChanged?: (canvasId: string, trashed: boolean) => void
 
   /** Put these fields of the canvas back if the transaction is undone. `deep` for the ones
    *  whose items are changed in place (tokens, guideline docs). */
@@ -325,7 +327,7 @@ class Store {
   /** The canvas row is written once per transaction, with what the canvas holds by then. */
   private saveCanvasLater(c: Canvas) {
     afterCommit(() => {
-      if (this.canvases.get(c.id) === c) persist.saveCanvas(c)
+      if (this.canvases.get(c.id) === c || this.trashedCanvases.get(c.id) === c) persist.saveCanvas(c)
     }, `canvas:${c.id}`)
   }
 
@@ -389,7 +391,8 @@ class Store {
     }
     for (const c of canvases) {
       c.pages = canvasPages(c)
-      this.canvases.set(c.id, c)
+      const index = c.deletedAt === undefined ? this.canvases : this.trashedCanvases
+      index.set(c.id, c)
       for (const f of c.frames) {
         /* A frame whose page is gone (the server died between a frame move
            and the page's deletion: moves persist on a debounce, pages at
@@ -1010,6 +1013,7 @@ class Store {
       name: copyPageName(source.name, names(pages)),
       ...(start ? { startFrameId: start } : {}),
       ...(source.background ? { background: source.background } : {}),
+      ...(source.mount ? { mount: { ...source.mount, kind: 'flow' as const } } : {}),
     }
     /* links within the page follow the copy; links to other pages stay */
     const frames: Frame[] = sourceFrames.map((frame) => ({
@@ -1096,11 +1100,13 @@ class Store {
         issueSource: _source,
         ledger: _ledger,
         finished: _finished,
+        mount,
         ...page
       }) => {
         const kept = current.find((p) => p.id === page.id)
         return {
           ...page,
+          ...((kept ? kept.mount : mount) ? { mount: kept ? kept.mount : mount } : {}),
           ...(kept?.ledger ? { ledger: true as const } : {}),
           ...(kept?.finished ? { finished: kept.finished } : {}),
           ...(kept?.startFrameId ? { startFrameId: kept.startFrameId } : {}),
@@ -1340,27 +1346,63 @@ class Store {
     return this.canvases.get(id)
   }
 
+  allTrashedCanvases(): Canvas[] {
+    return [...this.trashedCanvases.values()]
+  }
+
+  getTrashedCanvas(id: string) {
+    return this.trashedCanvases.get(id)
+  }
+
+  onCanvasTrashChanged(listener: (canvasId: string, trashed: boolean) => void) {
+    this.canvasTrashChanged = listener
+  }
+
+  async setCanvasTrash(ctx: WriteContext, c: Canvas, deletedBy: string | null): Promise<boolean> {
+    const [from, to] =
+      deletedBy === null ? [this.trashedCanvases, this.canvases] : [this.canvases, this.trashedCanvases]
+    if (from.get(c.id) !== c) return false
+    assertWritable(ctx, 'delete_canvas', { canvas: c })
+    const deletedAt = deletedBy === null ? null : Date.now()
+    if (!(await persist.saveCanvasTrash(c.id, c.deletedAt, deletedAt, deletedBy)) || from.get(c.id) !== c) return false
+    c.deletedAt = deletedAt ?? undefined
+    c.deletedBy = deletedBy ?? undefined
+    from.delete(c.id)
+    to.set(c.id, c)
+    this.canvasTrashChanged?.(c.id, deletedBy !== null)
+    return true
+  }
+
   /** Remove a canvas and its frames from memory + database. */
   deleteCanvas(ctx: WriteContext, id: string): Canvas | undefined {
-    const c = this.canvases.get(id)
+    const index = this.trashedCanvases.has(id) ? this.trashedCanvases : this.canvases
+    const c = index.get(id)
     if (!c) return undefined
     requireBoundary('store.deleteCanvas')
     assertWritable(ctx, 'delete_canvas', { canvas: c })
+    if (index === this.canvases && !ctx.erasure && ctx.kind !== 'system') return undefined
     forgetStyleVersions(id)
     const used = this.pagesUsed.get(id)
     for (const f of c.frames) this.frameIndex.delete(f.id)
-    for (const f of this.trash.get(id)?.frames ?? []) this.deletedIndex.delete(f.id)
+    const dropped = this.trash.get(id)
+    for (const f of dropped?.frames ?? []) this.deletedIndex.delete(f.id)
     this.trash.delete(id)
-    this.canvases.delete(id)
+    index.delete(id)
     this.pagesUsed.delete(id)
     recordUndo(() => {
-      if (this.canvases.has(id)) return
-      this.canvases.set(id, c)
+      if (index.has(id)) return
+      index.set(id, c)
       for (const f of c.frames) this.frameIndex.set(f.id, id)
+      if (dropped) this.trash.set(id, dropped)
+      for (const f of dropped?.frames ?? []) this.deletedIndex.set(f.id, id)
       if (used) this.pagesUsed.set(id, used)
     })
     afterCommit(() => {
-      if (!this.canvases.has(id)) persist.deleteCanvas(id)
+      if (!index.has(id))
+        persist.deleteCanvas(
+          id,
+          [...c.frames, ...(dropped?.frames ?? [])].map((f) => f.id),
+        )
     })
     return c
   }
@@ -1411,7 +1453,7 @@ class Store {
    *  Returns the ids of the canvases it changed. */
   closePublicSharing(workspaceId: string): string[] {
     const closed: string[] = []
-    for (const c of this.canvases.values()) {
+    for (const c of [...this.canvases.values(), ...this.trashedCanvases.values()]) {
       if (c.workspaceId !== workspaceId) continue
       if (this.closeCanvasSharing(c)) closed.push(c.id)
     }
@@ -1442,7 +1484,7 @@ class Store {
    *  Returns the ids of the canvases it moved. */
   detachWorkspace(workspaceId: string): string[] {
     const moved: string[] = []
-    for (const c of this.canvases.values()) {
+    for (const c of [...this.canvases.values(), ...this.trashedCanvases.values()]) {
       if (c.workspaceId === workspaceId) {
         requireBoundary('store.detachWorkspace')
         this.remember(c, ['workspaceId'])
@@ -1518,7 +1560,7 @@ class Store {
   }
 
   removeMember(canvasId: string, userId: string): boolean {
-    const c = this.canvases.get(canvasId)
+    const c = this.canvases.get(canvasId) ?? this.trashedCanvases.get(canvasId)
     const idx = c?.memberIds?.indexOf(userId) ?? -1
     if (!c || idx === -1) return false
     requireBoundary('store.removeMember')
@@ -1858,6 +1900,16 @@ class Store {
     return this.canvases.get(canvasId)?.frames.find((f) => f.id === frameId)
   }
 
+  frameForPersistence(id: string): Frame | undefined {
+    const trashed = this.trashedCanvases.get(this.frameIndex.get(id) ?? '')
+    const deleted = this.deletedIndex.get(id)
+    return (
+      this.getFrame(id) ??
+      trashed?.frames.find((f) => f.id === id) ??
+      (deleted ? this.trash.get(deleted)?.frames.find((f) => f.id === id) : undefined)
+    )
+  }
+
   /** The live frame, undefined when there is none, and FrameDeletedError when
    *  it sits in the trash. Every writer asks here, so a deleted frame is
    *  refused in one place. */
@@ -1871,7 +1923,9 @@ class Store {
 
   getDeletedFrame(frameId: string): Frame | undefined {
     const canvasId = this.deletedIndex.get(frameId)
-    return canvasId ? this.trash.get(canvasId)?.frames.find((f) => f.id === frameId) : undefined
+    return canvasId && this.canvases.has(canvasId)
+      ? this.trash.get(canvasId)?.frames.find((f) => f.id === frameId)
+      : undefined
   }
 
   getDeletedPage(canvasId: string, pageId: string): CanvasPageInfo | undefined {
@@ -1998,6 +2052,7 @@ class Store {
       demo?: boolean
       hidden?: boolean
       locked?: boolean
+      nonScreenReason?: string
       /** why it is locked (only read with `locked`) */
       lockReason?: string
       /** where it stacks (undo brings a deleted frame back to its place);
@@ -2038,6 +2093,7 @@ class Store {
       updatedBy: by,
       z: input.z ?? frontOf(frames) ?? now,
     }
+    if (input.nonScreenReason) frame.nonScreenReason = input.nonScreenReason
     if (input.demo) frame.demo = true
     if (input.hidden) frame.hidden = true
     if (input.locked) {

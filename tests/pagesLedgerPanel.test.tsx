@@ -282,35 +282,10 @@ describe('A5 states', () => {
     expect(container.querySelector('[data-testid="panel-state-loading"]')).not.toBeNull()
   })
 
-  it('offers "Mark Baseline as ledger" when no page is the ledger', async () => {
+  it('shows no ledger notice when no page is the ledger', () => {
     const none = PAGES.map(({ ledger: _l, ...page }) => page)
     act(() => useStore.getState().setPages(none))
-    expect(text()).toContain('No ledger page')
-    expect(text()).toContain('Mark one page as the ledger. Approved designs land there.')
-    await click(pageButton('Mark Baseline as ledger'))
-    expect(setPageLedger).toHaveBeenCalledWith('c1', 'base', true)
-  })
-
-  it('names the first open page when none is called Baseline', () => {
-    act(() =>
-      useStore.getState().setPages([
-        { id: 'a', name: 'Flows' },
-        { id: 'b', name: 'Direction' },
-        { id: 'archive', name: 'Archive' },
-      ]),
-    )
-    expect(pageButton('Mark Flows as ledger')).toBeDefined()
-  })
-
-  it('shows no ledger action to a viewer', () => {
-    act(() => {
-      const viewer = canvasWith(
-        PAGES.map(({ ledger: _l, ...page }) => page),
-        [],
-      )
-      useStore.getState().setCanvas({ ...viewer, role: 'view' })
-    })
-    /* viewers never see a write button */
+    expect(text()).not.toContain('No ledger page')
     expect([...container.querySelectorAll('button')].some((b) => b.textContent?.startsWith('Mark '))).toBe(false)
   })
 

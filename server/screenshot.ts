@@ -1,15 +1,19 @@
+import { detectMountUrl } from '../shared/mountApps.ts'
+import { mountPictureOrNextStep } from './mountPicture.ts'
 import { env, windowsBrowserDirectories } from './env.ts'
 import fs from 'node:fs'
 import path from 'node:path'
-import puppeteer, { type Browser, type Page } from 'puppeteer-core'
+import puppeteer, { type Browser, type Page, type ResponseForRequest } from 'puppeteer-core'
 import type { Frame } from '../shared/types.ts'
 import { placeInHead } from '../shared/htmlSlots.ts'
+import { sameInstanceOrigins } from '../shared/assetOrigins.ts'
 import { composedHtml, isWholeDocument } from './frameCompose.ts'
 import { guardPublicPageRequests } from './publicUrl.ts'
-import { withHostedIcons } from './iconProxy.ts'
-import { withHostedPhotos } from './photoProxy.ts'
+import { renderIcon, withHostedIcons } from './iconProxy.ts'
+import { renderPhoto, withHostedPhotos } from './photoProxy.ts'
 import { designPx, renderedHeight } from './renderLimits.ts'
 import { LayerNotFoundError } from './layerExport.ts'
+import { assertServerRenderable } from './mountRender.ts'
 import { settleFonts } from './renderFonts.ts'
 import {
   createRenderer,
@@ -209,11 +213,41 @@ export function frameViewport(width: number, height: number, deviceScaleFactor =
   return { width: designPx(width), height: designPx(height), deviceScaleFactor }
 }
 
+/** This instance's own /a/ upload, read from storage and answered as the /a/ route answers it. The renderer
+ *  must not fetch it from the public address: from inside a container, or with an access proxy in front, that
+ *  address does not answer, and the picture came out blank. `undefined` for anything else, a missing upload
+ *  included, which goes over the network as before. */
+async function serveUpload(url: URL): Promise<ResponseForRequest | undefined> {
+  const match = /^\/a\/([\w-]{10})\.([a-z0-9]+)$/.exec(url.pathname)
+  if (!match) return undefined
+  const [, id = '', ext = ''] = match
+  /* lazy: assets.ts opens the database, which a render without uploads never needs */
+  const { getAsset } = await import('./assets.ts')
+  const found = await getAsset(id)
+  if (!found || found.meta.ext !== ext) return undefined
+  const headers: Record<string, string> = { 'Access-Control-Allow-Origin': '*', 'X-Content-Type-Options': 'nosniff' }
+  if (found.meta.mime === 'image/svg+xml')
+    headers['Content-Security-Policy'] = "default-src 'none'; style-src 'unsafe-inline'"
+  return { status: 200, headers, contentType: found.meta.mime, body: found.buf }
+}
+
 /** Load the frame's HTML into `page`. Resolves `false` when the 8 s load timed out and the page holds whatever
  *  had rendered by then, `true` otherwise. While `fitting`, a timeout or unsettled fonts throw instead. */
 export async function loadFrameInto(page: Page, frame: RenderableFrame, fitting = false): Promise<boolean> {
   const assetOrigin = new URL(env.BETTER_AUTH_URL).origin
+  const ownOrigins = sameInstanceOrigins(env.BETTER_AUTH_URL, env.TRUSTED_ORIGINS)
   await guardPublicPageRequests(page, {
+    serve: async (url, method) => {
+      if (!ownOrigins.includes(url.origin)) return undefined
+      if (method === 'GET' || method === 'HEAD') {
+        const hosted = renderIcon(url) ?? renderPhoto(url)
+        if (hosted) {
+          const response = await hosted
+          return method === 'HEAD' ? { status: response.status, headers: response.headers } : response
+        }
+      }
+      return serveUpload(url)
+    },
     allowUrl: (url) =>
       (url.origin === assetOrigin && /^\/(?:a|icons|photos)\//.test(url.pathname)) ||
       /* webfonts referenced by imported frames (imports request the
@@ -303,7 +337,8 @@ export interface InspectOptions {
 
 /** A compact, rendered representation for agents. It intentionally relies on
  * visible text, semantics, geometry and computed styles rather than classes. */
-export function inspectFrame(frame: Frame, options: InspectOptions = {}): Promise<FrameInspection> {
+export async function inspectFrame(frame: Frame, options: InspectOptions = {}): Promise<FrameInspection> {
+  assertServerRenderable(frame)
   return renderer.withPage('inspecting the frame', RENDER_TIMEOUT_MS, (page) => inspectOn(page, frame, options))
 }
 
@@ -732,7 +767,8 @@ const FOLLOW_PROBE_PX = 200
  *  They are read again whenever the width changes, since a width media query can fix a height
  *  that followed the viewport. A width is hugged with nothing let go of, as the canvas lays the
  *  design out. */
-export function measureContent<T>(frame: Frame, settle: (probe: ContentProbe) => Promise<T>): Promise<T> {
+export async function measureContent<T>(frame: Frame, settle: (probe: ContentProbe) => Promise<T>): Promise<T> {
+  assertServerRenderable(frame)
   return renderer.withPage('measuring the frame', RENDER_TIMEOUT_MS, async (page) => {
     await loadFrameInto(page, frame, true)
     let released: { width: number; rule: string } | undefined
@@ -776,7 +812,8 @@ function documentOverflow() {
 
 /** A new page starts at the candidate size before any design scripts execute. No fit styles
  * are installed. The search page has already released its renderer slot. */
-export function freshFrameOverflow(frame: Frame) {
+export async function freshFrameOverflow(frame: Frame) {
+  assertServerRenderable(frame)
   return renderer.withPage('verifying the fitted frame', RENDER_TIMEOUT_MS, async (page) => {
     await loadFrameInto(page, frame, true)
     await page.evaluate(settleDocument)
@@ -968,6 +1005,12 @@ export function renderFrame(
   scale: number = 1,
   opts: RenderOptions = {},
 ): Promise<Buffer> {
+  if (detectMountUrl(frame.html)) return mountPictureOrNextStep(frame).then(({ png }) => png)
+  try {
+    assertServerRenderable(frame)
+  } catch (e) {
+    return Promise.reject(e)
+  }
   return renderer.withPage(
     'rendering the frame',
     RENDER_TIMEOUT_MS,

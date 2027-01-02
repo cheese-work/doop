@@ -51,7 +51,9 @@
     "flock",
   ],
   // data the snapshot-compose test reads by path (tests/migrationSnapshotCompose.test.ts), never imported
-  "ignore": ["tests/fixtures/snapshot-compose/**"],
+  // frameReplay.ts: the app stopped importing it when session replay was turned off (RC-557); it
+  // stays, with its browser test, so that replay can be turned back on by reverting one commit
+  "ignore": ["tests/fixtures/snapshot-compose/**", "src/lib/frameReplay.ts"],
   // tests/claudeExtension.server.test.ts runs the script by its path from the repository root, which
   // knip reads as relative to the test
   "ignoreUnresolved": ["scripts/build-claude-extension.mjs"],

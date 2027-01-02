@@ -1,3 +1,4 @@
+import { allowedProperties } from '../shared/analyticsAllowlist.ts'
 import { env } from './env.ts'
 /* Server-side PostHog capture — for events that happen where posthog-js
  * can't see them (MCP agents, background work). Events use the user's id
@@ -28,7 +29,12 @@ export function capture(distinctId: string, event: string, properties: Record<st
   fetch(`${PH_INGEST}/capture/`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ api_key: PH_KEY, event, distinct_id: distinctId, properties }),
+    body: JSON.stringify({
+      api_key: PH_KEY,
+      event,
+      distinct_id: distinctId,
+      properties: allowedProperties(properties),
+    }),
   }).catch(() => {}) /* analytics must never take a request down with it */
 }
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { isKotlinLanguage, tokenizeKotlin } from '../src/lib/codeSyntax'
+import { isKotlinLanguage, tokenizeKotlin } from '../shared/kotlinSyntax'
 
-describe('codeSyntax Kotlin lexer', () => {
+describe('kotlinSyntax lexer', () => {
   const byKind = (src: string, kind: string) =>
     tokenizeKotlin(src)
       .filter((t) => t.kind === kind)

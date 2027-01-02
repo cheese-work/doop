@@ -41,5 +41,10 @@ export const preview = {
   frameSlow: 'Still loading — a large preview on a slow connection',
   frameFailed: 'Preview failed to load',
   frameFailedHint: 'Nothing arrived from the screen in {seconds} s.',
-  frameRetry: 'Retry',
+  frameRetry: 'Retry preview',
+  signInToSee: 'Sign in to see this preview',
+  loadingLayers: 'Loading layers…',
+  notPublished: 'Preview not published yet for {target}',
+  notLoaded: 'Preview did not load for {target}',
+  notPublishedHint: 'Check the CI build, or choose another published screen.',
 } as const

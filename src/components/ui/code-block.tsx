@@ -74,4 +74,4 @@ function CodeBlock({
   )
 }
 
-export { CodeBlock, codeBlockVariants }
+export { CodeBlock, codeBlockVariants, useCopied }
