@@ -2,11 +2,12 @@ import {
   parseInteractions,
   PROTO_SELECTOR,
   readInteractionAttrs,
+  sideButtonStep,
   type Interaction,
   type ProtoTrigger,
 } from '../../shared/prototype'
 import type { ScannedHotspot } from '../lib/frameBridge'
-import { postToEditor } from './channel'
+import { isTrusted, postToEditor, runtimePort, sendToEditor } from './channel'
 import { cssPath, designRect } from './geometry'
 import { editing } from './edit'
 import { probe } from './hit'
@@ -249,6 +250,27 @@ export function installProto(): void {
     },
     true,
   )
+
+  /* A mouse's Back and Forward buttons move the browser's history, which
+     around a frame is never its own: the pages opened before the canvas (in
+     the desktop app, the last tab). So the step is refused wherever this
+     document hears the button (a text edit on the canvas, a playing screen),
+     on every event of it, since engines differ on which one navigates. A
+     playing prototype hands the step to the player, once, as the button
+     comes up, down the private port: the player may move the page's history
+     on it, which a design's own script must not be able to ask for. */
+  for (const type of ['mousedown', 'mouseup', 'auxclick'] as const) {
+    window.addEventListener(
+      type,
+      (ev) => {
+        const direction = sideButtonStep(ev.button)
+        if (!direction || !isTrusted(ev)) return
+        ev.preventDefault()
+        if (type === 'mouseup' && protoActive() && runtimePort) sendToEditor({ event: 'side-button', direction })
+      },
+      true,
+    )
+  }
 
   document.addEventListener('pointerup', protoRelease, true)
   document.addEventListener('pointercancel', protoRelease, true)

@@ -155,6 +155,28 @@ it('closes every live surface and restores the same canvas data and library link
   expect((await ok(owner.get(consumer))).components).toContainEqual(expect.objectContaining(componentLink))
 }, 60_000)
 
+it('clears public sharing from a trashed canvas before it is restored', async () => {
+  const owner = await new Client(server).signUp('canvas-trash-sharing@example.test', 'Sharing owner')
+  const { id: workspaceId } = await ok(owner.post('/api/workspaces', { name: 'Trash sharing' }))
+  const workspace = `/api/workspaces/${workspaceId}`
+  const { id } = await ok(owner.post('/api/canvases', { name: 'Shared board', workspaceId }))
+  const canvas = `/api/canvases/${id}`
+  await ok(owner.post(`${canvas}/frames`, { name: 'Board frame' }))
+  await ok(owner.patch(canvas, { linkAccess: 'view' }))
+  await ok(owner.put(`${canvas}/publish`, { category: 'website' }))
+  expect(await ok(owner.get(canvas))).toMatchObject({ linkAccess: 'view', publishedAt: expect.any(Number) })
+
+  await ok(owner.delete(canvas))
+  await ok(owner.patch(workspace, { linkSharing: 'off' }))
+  await ok(owner.patch(workspace, { linkSharing: 'allowed' }))
+  await ok(owner.post(`${canvas}/restore`))
+
+  const restored = await ok(owner.get(canvas))
+  expect(restored.linkAccess ?? 'none').toBe('none')
+  expect(restored.publishedAt).toBeUndefined()
+  expect((await owner.post(`/api/community/${id}/copy`)).status).toBe(404)
+})
+
 it('only Delete forever and account erasure remove canvas and frame rows', async () => {
   const owner = await new Client(server).signUp('canvas-erasure@example.test', 'Erasure test')
   const { id: forever } = await ok(owner.post('/api/canvases', { name: 'Delete forever' }))

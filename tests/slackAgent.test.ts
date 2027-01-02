@@ -276,8 +276,8 @@ describe('design jobs', () => {
       'tester',
       { kind: 'new' },
     )!
-    actions.getTasks(row.canvasId!).find((task) => task.id === row.taskId)!.frameIds = [frame.id]
-    actions.completeCard(row.canvasId!, row.taskId!)
+    ;(await actions.task(row.canvasId!, row.taskId!))!.frameIds = [frame.id]
+    await actions.completeCard(row.canvasId!, row.taskId!)
     await tickSlack()
     expect((await session()).status).toBe('complete')
     expect((await session()).reported).toBe(true)
@@ -297,7 +297,7 @@ describe('design jobs', () => {
     store.createFrame(systemContext(), row.canvasId!, { name: 'Unrelated', html: '<p>mine</p>' }, 'tester', {
       kind: 'new',
     })
-    actions.completeCard(row.canvasId!, row.taskId!)
+    await actions.completeCard(row.canvasId!, row.taskId!)
     await tickSlack()
     const result = sent.filter((request) => request.method === 'chat.postMessage').at(-1)!
     expect(JSON.stringify(result.body.blocks)).not.toContain('/i/')
@@ -326,7 +326,7 @@ describe('design jobs', () => {
       return working(url, options)
     })
     const second = await session()
-    actions.completeCard(second.canvasId!, second.taskId!)
+    await actions.completeCard(second.canvasId!, second.taskId!)
     await tickSlack()
     expect((await session()).status).toBe('complete')
     expect((await session()).reported).toBe(true)
@@ -379,7 +379,7 @@ describe('design jobs', () => {
     await receiveRequest(mention())
     await tickSlack()
     const first = await session()
-    actions.completeCard(first.canvasId!, first.taskId!)
+    await actions.completeCard(first.canvasId!, first.taskId!)
     await tickSlack()
     const followUpId = 'EvFOLLOWUP1'
     await receiveRequest(mention({ id: followUpId, text: `<@${botUserId}> make the button orange` }))
@@ -445,7 +445,7 @@ describe('design jobs', () => {
     await tickSlack()
     expect((await session()).status).toBe('canceled')
     expect((await session()).reported).toBe(true)
-    expect(actions.getTasks(row.canvasId!).find((task) => task.id === row.taskId)?.failedAt).toBeTruthy()
+    expect((await actions.tasks(row.canvasId!)).find((task) => task.id === row.taskId)?.failedAt).toBeTruthy()
     const told = sent.filter((request) => request.method === 'chat.postMessage').at(-1)!
     expect(String(told.body.text)).toContain('suspended')
     const later = 'EvAFTERBAN'
@@ -463,7 +463,7 @@ describe('design jobs', () => {
     await tickSlack()
     const row = await session()
     expect(row.status).toBe('running')
-    const card = actions.getTasks(row.canvasId!).find((task) => task.id === row.taskId)!
+    const card = (await actions.tasks(row.canvasId!)).find((task) => task.id === row.taskId)!
     card.startedAt = twoHoursAgo
     await tickSlack()
     expect((await session()).status).toBe('failed')
@@ -518,7 +518,7 @@ describe('design jobs', () => {
     await tickSlack()
     await tickSlack()
     const row = await session()
-    actions.completeCard(row.canvasId!, row.taskId!)
+    await actions.completeCard(row.canvasId!, row.taskId!)
     const fetcher = vi.mocked(fetch)
     const working = fetcher.getMockImplementation()!
     fetcher.mockImplementation(async () => Response.json({ ok: false, error: 'fatal_error' }, { status: 503 }))
@@ -538,7 +538,7 @@ describe('design jobs', () => {
     await receiveRequest(mention())
     await tickSlack()
     const row = await session()
-    actions.failCard(row.canvasId!, row.taskId!, 'Model failed')
+    await actions.failCard(row.canvasId!, row.taskId!, 'Model failed')
     await tickSlack()
     expect((await session()).status).toBe('failed')
     expect((await session()).reported).toBe(true)

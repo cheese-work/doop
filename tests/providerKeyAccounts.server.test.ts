@@ -61,11 +61,12 @@ it('stores a Gemini key beside the OpenRouter one, each with its own model', asy
   expect(accountIn(await (await alice.get('/api/model-account')).json(), 'openrouter-key')).toBeTruthy()
 })
 
-it('stores DeepSeek and Kimi keys, each held to its own roster', async () => {
+it('stores DeepSeek, Kimi and Mistral keys, each held to its own roster', async () => {
   for (const [kind, key, model, other] of [
     ['deepseek-key', 'sk-deepseekTestKeyLongEnough01', 'deepseek-flash', 'deepseek-v4-pro'],
     ['kimi-key', 'sk-kimiTestKeyLongEnoughToPass01', 'kimi-k3.1-pro', 'kimi-k3'],
     ['kimi-code', 'sk-kimiCodeTestKeyLongEnough0001', 'k3.1-pro', 'k3'],
+    ['mistral-key', 'mistralTestKeyLongEnough000001', 'mistral-large-4', 'mistral-small-4'],
   ] as const) {
     expect((await alice.post(`/api/model-account/${kind}`, { apiKey: 'has spaces in it, long enough' })).status).toBe(
       400,
@@ -83,6 +84,8 @@ it('stores DeepSeek and Kimi keys, each held to its own roster', async () => {
   const { menus } = await (await alice.get('/api/model-account')).json()
   expect(menus['deepseek-key'].map((m: { id: string }) => m.id)).toContain('deepseek-flash')
   expect(menus['kimi-key'].every((m: { vision: boolean }) => m.vision)).toBe(true)
+  expect(menus['mistral-key'].map((m: { id: string }) => m.id)).toContain('mistral-large-4')
+  expect(menus['mistral-key'].every((m: { vision: boolean }) => m.vision)).toBe(true)
 })
 
 it('validates image-model picks against the registry and this user’s credentials', async () => {

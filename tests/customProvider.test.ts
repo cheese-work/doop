@@ -347,6 +347,8 @@ describe('a custom provider’s turns', () => {
     expect(result.stop_reason).toBe('tool_use')
     expect(seen[0]).toMatchObject({ method: 'POST', url: '/anthropic/v1/messages' })
     expect(seen[0]!.headers['x-api-key']).toBeUndefined()
+    expect(seen[0]!.headers.authorization).toBeUndefined()
+    expect(seen[0]!.headers['anthropic-version']).toBe('2023-06-01')
     expect(seen[0]!.headers['x-tenant']).toBe('design')
     expect(seen[0]!.body).toMatchObject({ model: 'glm-5', max_tokens: 2048 })
   })
@@ -378,6 +380,9 @@ describe('a custom provider’s turns', () => {
     ).rejects.toThrow()
     expect(seen.length).toBeGreaterThan(0)
     for (const request of seen) {
+      /* the key goes as X-Api-Key, as compatible endpoints expect, never as a bearer token */
+      expect(request.headers).toMatchObject({ 'x-api-key': 'k', 'anthropic-version': '2023-06-01' })
+      expect(request.headers.authorization).toBeUndefined()
       expect(JSON.stringify(request.body)).not.toContain('iVBORw0KGgo')
       expect(JSON.stringify(request.body)).toContain(IMAGE_OMITTED_NOTE)
     }

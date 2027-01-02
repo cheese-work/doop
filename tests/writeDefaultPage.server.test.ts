@@ -1,4 +1,5 @@
 import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js'
+import { activityOf, saveActivity } from './support/activityLog.ts'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { PGlite } from '@electric-sql/pglite'
 import path from 'node:path'
@@ -18,13 +19,16 @@ import { Client, startServer, type Server } from './harness.ts'
  * database seeded with the page layouts, since no route sets the flags yet.
  */
 
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/db/persist.ts', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>()
   const noop = () => {}
   return {
     ...Object.fromEntries(Object.keys(actual).map((key) => [key, noop])),
     inheritedAuthors: () => [],
+    readTasks: async () => ({ tasks: [], feedback: [] }),
     getFrameVersion: async () => undefined,
+    saveActivity: (...args: Parameters<typeof saveActivity>) => saveActivity(...args),
   }
 })
 vi.mock('../server/resident.ts', () => ({ onFeedback: () => {} }))
@@ -209,7 +213,7 @@ describe.each(Object.entries(CLOSED))('layout %s: no open page', (_name, pages) 
   const snapshot = (canvas: Canvas) => ({
     frames: canvas.frames.map((f) => f.id),
     pages: JSON.stringify(store.getCanvas(canvas.id)!.pages),
-    activity: actions.getActivity(canvas.id).length,
+    activity: activityOf(canvas.id).length,
     broadcasts: broadcasts.length,
   })
 
@@ -273,12 +277,12 @@ describe('trash restore with the origin page gone', () => {
 
   it.each(['Finished + Archive', 'Archive only'])('with %s: refused, the frame stays in the trash', async (name) => {
     const { canvas, frame } = await trashed(CLOSED[name]!)
-    const activity = actions.getActivity(canvas.id).length
+    const activity = activityOf(canvas.id).length
     const sent = broadcasts.length
     await expect(actions.restoreFrame(frame.id, actor)).rejects.toThrow(/no open page/)
     expect(store.getFrame(frame.id)).toBeUndefined()
     expect(store.getDeletedFrame(frame.id)).toBeDefined()
-    expect(actions.getActivity(canvas.id).length).toBe(activity)
+    expect(activityOf(canvas.id).length).toBe(activity)
     expect(broadcasts.length).toBe(sent)
   })
 

@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.16.0](https://github.com/doop-design/doop/compare/desktop-v0.15.2...desktop-v0.16.0) (2026-12-11)
+
+
+### Features
+
+* **agent:** Mistral integration — Le Chat subscription, API key, server free tier, Vibe in Connect AI ([#761](https://github.com/doop-design/doop/issues/761)) ([f2dfee0](https://github.com/doop-design/doop/commit/f2dfee079634b19773ddf2d06b5e607d66d67c87))
+* **desktop:** run canvas tasks on OpenCode over ACP ([#779](https://github.com/doop-design/doop/issues/779)) ([18049d3](https://github.com/doop-design/doop/commit/18049d3cfc66d8e932463210f6d2dc24b75039d8))
+
+
+### Bug Fixes
+
+* **desktop:** let files dropped from Explorer reach the page on Windows ([#839](https://github.com/doop-design/doop/issues/839)) ([ae70757](https://github.com/doop-design/doop/commit/ae707576f7c33805486d821081515e2eee87780a))
+* **desktop:** stop typed keys firing macOS menu items, keep the shortcut hints ([#859](https://github.com/doop-design/doop/issues/859)) ([61b8658](https://github.com/doop-design/doop/commit/61b86583bc23a4cef25ab0aa57ead09c2dce4f95))
+
+## [0.15.2](https://github.com/doop-design/doop/compare/desktop-v0.15.1...desktop-v0.15.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* **desktop:** run the Claude Plan on the API key or provider Claude Code is set up with ([#780](https://github.com/doop-design/doop/issues/780)) ([c42a3ac](https://github.com/doop-design/doop/commit/c42a3ace0b12fe95ed01940c2b15550246b8f269))
+
+
+### Documentation
+
+* **desktop:** point macOS builds at the Chromium shell ([#742](https://github.com/doop-design/doop/issues/742)) ([25869be](https://github.com/doop-design/doop/commit/25869be9779208db4dc789185b8172b2be394548))
+
 ## [0.15.1](https://github.com/doop-design/doop/compare/desktop-v0.15.0...desktop-v0.15.1) (2026-11-28)
 
 

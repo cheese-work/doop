@@ -28,6 +28,7 @@ export const inspector: Catalog['inspector'] = {
   code: 'Código',
   copyHtmlTitle: 'Copiar o HTML do frame',
   exportHtmlTitle: 'Salvar o HTML do frame como arquivo',
+  saveHtml: 'Salvar HTML',
   export: 'Exportar',
   exporting: 'Exportando…',
   exportingTitle: 'Este frame ainda está sendo exportado',
@@ -194,7 +195,6 @@ export const inspector: Catalog['inspector'] = {
   imageSizeOriginal: 'Tamanho original',
   imageSizeScaleDown: 'Reduzir',
   imageSizeTile: 'Repetir',
-  imageSizeCustom: 'Personalizado',
   imageUrlInvalid: 'Insira uma URL de imagem válida.',
   imageUrlProtocol: 'Use uma URL de imagem http ou https.',
   imageUrlTimeout: 'A imagem demorou demais para carregar. Tente outra URL.',
@@ -218,6 +218,8 @@ export const inspector: Catalog['inspector'] = {
   loading: 'Carregando…',
   sizing: 'Tamanho',
   imageSizing: 'Dimensionamento da imagem',
+  cropImage: 'Recortar',
+  editCrop: 'Editar recorte',
 
   // prototype interactions
   triggerClick: 'Ao clicar',

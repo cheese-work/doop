@@ -8,7 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
  * by the test (tests/storybookImport.server.test.ts covers the table on a real database).
  */
 
+/* access reads from the server's memory: there is no database here */
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/db/persist.ts', () => ({
+  readTasks: async () => ({ tasks: [], feedback: [] }),
   saveCanvas: () => {},
   refreshAssetRefs: () => {},
   saveFrame: () => {},
@@ -149,7 +152,7 @@ function capture(primary = 'oklch(0.2 0 0)'): ComponentCapture {
 
 beforeEach(async () => {
   OWNER = crypto.randomUUID()
-  for (const c of store.allCanvases()) store.canvases.delete(c.id)
+  for (const c of [...store.canvases.values()]) store.canvases.delete(c.id)
   sources.clear()
   fonts.added = []
   assetUpload.mockClear()

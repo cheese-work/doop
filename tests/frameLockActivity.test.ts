@@ -1,3 +1,4 @@
+import { activityOf, saveActivity } from './support/activityLog.ts'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Actor } from '../shared/types'
 
@@ -9,7 +10,9 @@ vi.mock('../server/db/persist.ts', () => ({
   saveNewComment: async () => {},
   findCommentRow: async () => undefined,
   loadCommentThread: async () => [],
-  saveActivity: () => {},
+  readComments: async () => [],
+  hasOpenAgentComments: async () => false,
+  saveActivity: (...args: Parameters<typeof saveActivity>) => saveActivity(...args),
   saveDecision: () => {},
   saveProposal: () => {},
   saveCanvas: () => {},
@@ -29,7 +32,7 @@ const agent: Actor = { name: 'Claude', kind: 'agent', color: '#e5533c' }
 let canvasId: string
 
 function messages(): string[] {
-  return actions.getActivity(canvasId).map((item) => item.message)
+  return activityOf(canvasId).map((item) => item.message)
 }
 
 beforeEach(() => {
@@ -41,8 +44,6 @@ beforeEach(() => {
   actions.hydrateLogs({
     tasks: new Map(),
     feedback: new Map(),
-    comments: new Map(),
-    activity: new Map(),
     decisions: new Map(),
     proposals: new Map(),
   })
@@ -125,7 +126,7 @@ describe('frame lock metadata (S1)', () => {
     const refusals = () => messages().filter((m) => m.startsWith('edit refused'))
     expect(() => actions.updateFrame(frame.id, { name: 'Renamed' }, agent)).toThrow(/locked/)
     expect(refusals()).toEqual(['edit refused on “Hero”: locked by kevin'])
-    const item = actions.getActivity(canvasId).find((a) => a.message.startsWith('edit refused'))!
+    const item = activityOf(canvasId).find((a) => a.message.startsWith('edit refused'))!
     expect(item).toMatchObject({ actorName: 'Claude', frameId: frame.id })
 
     expect(() => actions.updateFrame(frame.id, { html: '<p>x</p>' }, user)).toThrow(/locked/)
@@ -137,7 +138,7 @@ describe('frame lock metadata (S1)', () => {
   it('logs one "edit refused" line for a refused delete, restack, archive and approval', () => {
     const frame = lockedFrame()
     const before = { ...store.getFrame(frame.id)! }
-    const refusals = () => actions.getActivity(canvasId).filter((a) => a.message.startsWith('edit refused'))
+    const refusals = () => activityOf(canvasId).filter((a) => a.message.startsWith('edit refused'))
     const writes: [string, () => unknown][] = [
       ['delete', () => actions.deleteFrame(frame.id, agent)],
       ['restack', () => actions.restackFrames(canvasId, [{ id: frame.id, z: 5 }], agent)],

@@ -9,12 +9,12 @@
      with the request's reqId (frameBridge's `askFrameWindow`).
    - FrameCommands: the editor tells the runtime, nothing comes back.
    - FrameEvents: the runtime tells the editor on its own.
-   - RuntimePortMessage: keys, wheels and saves, which travel over the
+   - RuntimePortMessage: keys, wheels, saves and a mouse's side buttons, which travel over the
      private port (channel.ts), never as window messages.
 
    Types only: nothing here is in the runtime's bundle. */
 
-import type { Interaction } from '../../shared/prototype'
+import type { Interaction, SideButtonStep } from '../../shared/prototype'
 import type {
   ElementInfo,
   ElementMeasure,
@@ -31,6 +31,7 @@ import type {
 import type { DropTarget, FlowPlacement } from '../lib/layers'
 import type { TextFormatCommand, TextFormatState } from '../lib/richText'
 import type { DrawingHit, HitInfo, HoverHit } from './hit'
+import type { ImageCropQuery, ImageCropTarget } from './images'
 import type { PathInfo, PathQuery } from './paths'
 import type { Rect, Size } from './types'
 
@@ -114,8 +115,13 @@ export interface FrameRequests {
   'doop:path': { send: PathQuery; reply: { hit: PathInfo | null } }
   /** the path editor draws its own copy: the original stays laid out, unpainted (null: painted again) */
   'doop:path-editing': { send: { selector: string | null }; reply: NoFields }
+  /** the image crop target at a selector or under a double-click point */
+  'doop:image-crop-target': { send: ImageCropQuery; reply: { hit: ImageCropTarget | null } }
+  /** the crop editor draws its own copy: hide the underlying image/background while cropping */
+  'doop:crop-editing': { send: { selector: string | null; kind?: 'img' | 'background' }; reply: NoFields }
   'doop:drawing-moving': { send: { selector: string | null }; reply: NoFields }
-  'doop:hover': { send: { x: number; y: number } & Picked; reply: { hit: HoverHit | null } }
+  /** `text`: the Text tool's hover, text layers only */
+  'doop:hover': { send: { x: number; y: number; text?: boolean } & Picked; reply: { hit: HoverHit | null } }
   'doop:measure': {
     send: { selector: string; x: number; y: number; selected: string[] }
     reply: { measure: ElementMeasure | null }
@@ -146,7 +152,8 @@ interface FrameCommands {
   /** the canvas tool's cursor, worn over the document */
   'doop:cursor': { cursor: string }
   /** text editing on or off; on at a point starts there with its text selected */
-  'doop:edit': { on: boolean; x?: number; y?: number }
+  /** `caret`: put the caret at the point rather than select the whole text */
+  'doop:edit': { on: boolean; x?: number; y?: number; caret?: boolean }
   /** a ⌘-clicked #link: scroll to the element it names */
   'doop:anchor': { id: string }
   /** the player's missed click: flash where the hotspots are */
@@ -185,6 +192,8 @@ interface FrameEvents {
   /** a prototype trigger fired; `press` reverts on release */
   'doop:proto-action': { interaction: Interaction; press: boolean; rect: Rect }
   'doop:proto-release': NoFields
+  /** a wheel no box of a playing screen could take, in px: the player's to scroll */
+  'doop:proto-wheel': { deltaX: number; deltaY: number }
 }
 
 /** Messages of a map, each `{ type, ...fields }`, with whatever else every one carries. */
@@ -240,5 +249,7 @@ export type RuntimePortMessage =
   | WheelRelay
   /** the edited document; `edit` counts the runtime's edits, `discrete` keeps it out of a typing run */
   | { event: 'edited'; html: string; discrete?: boolean; edit?: number }
+  /** a mouse's Back or Forward button let go over a playing screen: the player's step, not the browser's */
+  | { event: 'side-button'; direction: SideButtonStep }
   /** `doop:settle` answered, after the saves it waited for */
   | { event: 'settled'; reqId: ReqId | undefined }

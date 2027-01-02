@@ -1,7 +1,7 @@
 /**
  * Neutral extension-mount bridge: the host side of the `doop-mount/v1` postMessage contract.
  *
- * A frame whose HTML carries `<meta name="doop-extension-mount" content="https://…">` (or a same-origin `/api/mounts/…` path) is rendered
+ * A frame whose HTML carries `<meta name="doop-extension-mount" content="https://…">` (or a same-origin `GET /api/mounts/…` path) is rendered
  * as a live iframe pointing at that URL. The mounted page reports a node tree, selection, hover and
  * property results; the host asks for a tree, hit tests, selection and property edits. The host knows
  * nothing about what is mounted.

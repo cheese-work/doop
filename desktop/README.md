@@ -164,6 +164,27 @@ a fresh chat. WSL installation remains a manual CLI path.
 
 Reference: [OpenAI's MCP configuration docs](https://learn.chatgpt.com/docs/extend/mcp?surface=cli).
 
+## Add to Vibe
+
+Connect AI → Mistral Vibe → **Add to Vibe** registers this instance's `/mcp` URL as a
+`[[mcp_servers]]` entry (`name = "doop"`, `transport = "http"`, `url = …`, and an OAuth auth stanza) in
+`~/.vibe/config.toml`. The Vibe CLI and Vibe Desktop share this config, so one write covers
+both. OAuth credentials remain managed by Vibe.
+
+In a browser, **Open Doop Desktop** sends `doop://connect/vibe?origin=…&canvas=…`; the same
+rules as the Codex handoff apply (matching origin, review screen, click to write). CLI users
+can instead run `vibe mcp add doop --url <server>/mcp` and sign in with `/mcp login doop` in a
+session.
+
+The installer preserves comments, unrelated servers, and an existing matching OAuth connection.
+A matching entry without authentication settings is upgraded to OAuth if it has no static credentials.
+Conflicting settings and malformed configs are left unchanged. Both TOML arrays of tables and inline
+server arrays (including an empty array) are supported; legacy named `[mcp_servers]` maps are rejected.
+Writes are atomic, follow config symlinks, and honor an existing absolute `VIBE_HOME`.
+`__DOOP_VIBE_SETUP__` gates the native command.
+
+Reference: [Mistral's Vibe MCP docs](https://docs.mistral.ai/vibe/code/cli/mcp-servers).
+
 ## Fonts from this computer
 
 Settings → Fonts and Workspace → Fonts show **Add from this computer** in shells that set the
@@ -286,7 +307,7 @@ bun run build:chromium     # src-tauri-chromium/target/release/bundle/{macos,dmg
 
 The first build downloads the CEF binary distribution (Chromium 154, about
 300 MB) into `~/Library/Caches/tauri-cef`. Both scripts run the Tauri 3 CLI
-(`@tauri-apps/cli@3.0.0-alpha.5`), which compiles the five helper apps and
+(`@tauri-apps/cli@3.0.0-alpha.6`), which compiles the five helper apps and
 puts them, with `Chromium Embedded Framework.framework`, in
 `Contents/Frameworks`; `tauri dev` runs from that bundle too, since CEF finds
 its helpers by bundle path. Without `--target` the build is for the machine's

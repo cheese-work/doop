@@ -4,7 +4,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Frame } from '../shared/types.ts'
 
 /** An HTML frame that copies a mounted screen on its page is written, and the agent is told so (RC-639). */
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
+
 vi.mock('../server/db/persist.ts', () => ({
+  readTasks: async () => ({ tasks: [], feedback: [] }),
   appendPageAuthor: () => {},
   inheritedAuthors: () => [],
   saveTask: () => {},

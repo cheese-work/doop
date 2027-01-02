@@ -7,6 +7,8 @@ const { pickModel, run } = vi.hoisted(() => ({
 }))
 
 vi.mock('../server/db/persist.ts', () => ({
+  readTasks: async () => ({ tasks: [], feedback: [] }),
+  hasOpenAgentComments: async () => false,
   refreshAssetRefs: () => {},
   saveCanvas: () => {},
   saveCanvasTrash: async () => true,
@@ -43,16 +45,14 @@ function canvasWithCards(...requesters: string[]) {
   actions.hydrateLogs({
     tasks: new Map([[canvas.id, cards]]),
     feedback: new Map(),
-    comments: new Map(),
-    activity: new Map(),
     decisions: new Map(),
     proposals: new Map(),
   })
   return { canvas, cards }
 }
 
-function cardIn(canvasId: string, cardId: string) {
-  return actions.getTasks(canvasId).find((card) => card.id === cardId)
+async function cardIn(canvasId: string, cardId: string) {
+  return (await actions.tasks(canvasId)).find((card) => card.id === cardId)
 }
 
 beforeEach(() => {
@@ -83,13 +83,13 @@ it('skips a boot pickup in Trash and runs the same queued card after restore', a
     cards: [control],
   } = canvasWithCards('live-owner')
   onFeedback(live.id)
-  await vi.waitFor(() => expect(cardIn(live.id, control!.id)?.endedAt).toBeDefined())
+  await vi.waitFor(async () => expect((await cardIn(live.id, control!.id))?.endedAt).toBeDefined())
   expect(pickModel.mock.calls.map(([payer]) => payer)).toEqual(['live-owner'])
   expect(run).toHaveBeenCalledTimes(1)
-  expect(cardIn(canvas.id, card!.id)?.agentName).toBe('')
+  expect((await cardIn(canvas.id, card!.id))?.agentName).toBe('')
 
   await store.setCanvasTrash(systemContext(), canvas, null)
-  await vi.waitFor(() => expect(cardIn(canvas.id, card!.id)?.endedAt).toBeDefined())
+  await vi.waitFor(async () => expect((await cardIn(canvas.id, card!.id))?.endedAt).toBeDefined())
   expect(run).toHaveBeenCalledTimes(2)
 })
 
@@ -110,12 +110,12 @@ it('aborts a model turn and leaves the next card queued until restore', async ()
   const signal = run.mock.calls[0]![0].signal
   await store.setCanvasTrash(systemContext(), canvas, owner)
   expect(signal?.aborted).toBe(true)
-  await vi.waitFor(() => expect(cardIn(canvas.id, claimed!.id)?.failureReason).toContain('Trash'))
-  expect(cardIn(canvas.id, waiting!.id)?.agentName).toBe('')
+  await vi.waitFor(async () => expect((await cardIn(canvas.id, claimed!.id))?.failureReason).toContain('Trash'))
+  expect((await cardIn(canvas.id, waiting!.id))?.agentName).toBe('')
   expect(run).toHaveBeenCalledTimes(1)
 
   await store.setCanvasTrash(systemContext(), canvas, null)
-  await vi.waitFor(() => expect(cardIn(canvas.id, waiting!.id)?.endedAt).toBeDefined())
+  await vi.waitFor(async () => expect((await cardIn(canvas.id, waiting!.id))?.endedAt).toBeDefined())
   expect(run).toHaveBeenCalledTimes(2)
 })
 
@@ -138,7 +138,7 @@ it('discards a pre-trash model lookup even when the canvas was already restored'
   await store.setCanvasTrash(systemContext(), canvas, null)
   finishLookup()
 
-  await vi.waitFor(() => expect(cardIn(canvas.id, card!.id)?.endedAt).toBeDefined())
+  await vi.waitFor(async () => expect((await cardIn(canvas.id, card!.id))?.endedAt).toBeDefined())
   expect(pickModel).toHaveBeenCalledTimes(2)
   expect(run).toHaveBeenCalledTimes(1)
 })

@@ -1204,6 +1204,42 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
     expect(saved.html).toContain('min-width: 2rem')
   }, 15_000)
 
+  it('keeps an edit the runtime saves while the document before it is on its way to the frame', async () => {
+    await seedScrubTarget()
+    /* FrameView takes the frame's html through a throttle, which hands it over on a timer (0ms
+       when idle, as here: the runtime saves a style edit 250ms after it); the render that
+       follows and that render's effects are later tasks. The second edit is made and saved
+       from that timer, so its save reaches the editor between the render and its effects,
+       the order a busy machine gets by chance. */
+    await page.evaluate(() => {
+      const setTimer = window.setTimeout
+      const settle = () =>
+        document.querySelector('iframe')!.contentWindow!.postMessage({ type: 'doop:settle', reqId: -1 }, '*')
+      let waiting = true
+      window.setTimeout = ((handler: TimerHandler, ms?: number, ...rest: unknown[]) => {
+        const html = window.commentPositionStore.getState().canvas?.frames[0]?.html ?? ''
+        if (!waiting || ms || typeof handler !== 'function' || !html.includes('rotate: 10deg'))
+          return setTimer(handler, ms, ...rest)
+        waiting = false
+        return setTimer(() => {
+          handler()
+          void window.elementPanelHarness.geometry('#scrub', { kind: 'rotate', value: 20 })
+          // the save a settled style edit gets, asked for now (as undo asks)
+          settle()
+        }, ms)
+      }) as typeof window.setTimeout
+    })
+    await page.evaluate(() => window.elementPanelHarness.geometry('#scrub', { kind: 'rotate', value: 10 }))
+    await expect.poll(() => saved.html).toContain('rotate: 20deg')
+    // The next edit is made on the document the runtime shows: the second edit has to be in it.
+    await page.evaluate(async () => {
+      await window.elementPanelHarness.geometry('#scrub', { kind: 'flip', axis: 'x' })
+      document.querySelector('iframe')!.contentWindow!.postMessage({ type: 'doop:settle', reqId: -1 }, '*')
+    })
+    await expect.poll(() => saved.html).toContain('scale:')
+    expect(saved.html).toContain('rotate: 20deg')
+  }, 15_000)
+
   it('cancels with Escape and cleans up capture when interrupted or selection changes', async () => {
     const frame = await seedScrubTarget()
     let point = await startScrub('Width')

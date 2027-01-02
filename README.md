@@ -18,8 +18,8 @@ live. Everyone sees everything as it happens: cursors, presence, frame edits, ag
 activity feed.
 
 Think of it as Claude Design for whichever agent you already use: **Claude Code, Codex, ChatGPT,
-Cursor, OpenCode** or any other MCP client designs on the same canvas, and the built-in Doop Agent
-runs on **GPT, Claude, Gemini, DeepSeek, Kimi or Qwen** models
+Cursor, Mistral Vibe, OpenCode** or any other MCP client designs on the same canvas, and the built-in
+Doop Agent runs on **GPT, Claude, Gemini, DeepSeek, Kimi, Mistral or Qwen** models
 ([every agent and model](#works-with-any-agent)).
 
 <p align="center">
@@ -74,6 +74,7 @@ tasks. **Connect AI** in the top bar walks you through each one.
 | Claude Code                                  | `claude mcp add`, OAuth in the browser ([setup](#hook-up-claude-code))          |
 | Claude (web and desktop)                     | **Add to Claude** in Connect AI ([setup](#connect-claude))                      |
 | Codex (CLI and desktop)                      | `codex mcp add`, OAuth in the browser ([setup](#connect-an-ai-agent))           |
+| Mistral Vibe (CLI and desktop)               | `vibe mcp add`, OAuth in the browser ([setup](#connect-an-ai-agent))            |
 | ChatGPT                                      | A custom MCP server in ChatGPT, guided by **Connect AI → ChatGPT**              |
 | Cursor                                       | **Add to Cursor** in Connect AI                                                 |
 | OpenCode, VS Code Copilot, OpenClaw and more | Any MCP client, over OAuth or with an agent key ([setup](#connect-an-ai-agent)) |
@@ -81,7 +82,7 @@ tasks. **Connect AI** in the top bar walks you through each one.
 | Any agent with a shell (the `doop` CLI)      | An agent key; frames as local files ([setup](#from-a-shell-the-doop-cli))       |
 
 No agent of your own? The built-in [Doop Agent](#the-doop-agent) runs on the model account you
-connect: a ChatGPT subscription, or an OpenAI, Claude, Gemini, DeepSeek, Kimi or OpenRouter key.
+connect: a ChatGPT subscription, or an OpenAI, Claude, Gemini, DeepSeek, Kimi, Mistral or OpenRouter key.
 OpenRouter brings Qwen, GLM, MiniMax and more ([details](#past-the-free-tasks-connect-your-own-chatgpt)).
 
 ## Quickstart
@@ -102,8 +103,10 @@ lockfile); the server itself runs on Node.
 `bun run dev` and `bun run build` also package the Claude Desktop extension with a Node script,
 so Node must be on your `PATH` as well.
 
-Everything works with no configuration: data persists to an embedded Postgres (PGlite) in `data/pg`,
-and every optional integration (SMTP, stock photos, object storage, analytics) degrades gracefully
+Everything works with no configuration: data persists to an embedded Postgres (PGlite) in `data/pg`
+(a `data/pg` from before PGlite 0.6 is upgraded by the first start, which keeps the old one as
+`data/pg.pg18-backup`; delete that once you are sure, and leave room on the disk for both), and
+every optional integration (SMTP, stock photos, object storage, analytics) degrades gracefully
 until its variable in [.env.example](.env.example) is set ([the ones that matter](#environment-variables)).
 The built-in [Doop Agent](#the-doop-agent) runs once a user connects a model account in Settings
 (or on the server's `ANTHROPIC_API_KEY` if you raise `RESIDENT_TASK_LIMIT`) — agents you connect
@@ -117,6 +120,10 @@ BETTER_AUTH_SECRET=$(openssl rand -hex 32) docker compose up -d   # app + Postgr
 
 Production build without Docker: `bun run build && bun run start` (single server on :4400 serving
 everything). Set `DATABASE_URL` to use a real Postgres — same code path as PGlite.
+
+For PGlite backups, stop Doop and wait for it to exit before copying `data/pg`.
+If PGlite fails to start, make a copy of `data/pg` before attempting recovery.
+`pg_resetwal` can discard recent changes, including canvas edits.
 
 Prefer not to run anything? **[doop.design](https://doop.design)** is the hosted version.
 
@@ -402,6 +409,16 @@ AZURE_OPENAI_API_KEY=...
 AZURE_OPENAI_DEPLOYMENT=my-deployment
 ```
 
+…or on **Mistral** (La Plateforme), through the same Chat Completions transport a connected
+Mistral key uses:
+
+```bash
+DOOP_AGENT_PROVIDER=mistral
+MISTRAL_API_KEY=...
+# optional, default mistral-large-4:
+#DOOP_AGENT_MISTRAL_MODEL=mistral-small-4
+```
+
 The distiller stays on `ANTHROPIC_API_KEY` either way and quietly turns off without it.
 
 ### Past the free tasks: connect your own ChatGPT
@@ -412,7 +429,7 @@ from the very next task: the free tier is a trial that gets people here, not a b
 first, and connecting stops costing the server anything from that moment. The connection is
 account-level, so it lives at **/settings** (Home → Settings); the free-tier wall links there rather
 than carrying its own copy, and "Connect an AI agent" on a canvas stays about MCP clients only. A
-user can connect eight kinds of account; the Gemini cloud pilot and Claude Plan appear only where
+user can connect ten kinds of account; the Gemini cloud pilot and Claude Plan appear only where
 the operator or the desktop app provides them:
 
 - **ChatGPT subscription** — OAuth against `auth.openai.com`, then inference through the Codex
@@ -435,6 +452,22 @@ the operator or the desktop app provides them:
   billed to the membership rather than per token. Its own endpoint (`KIMI_CODE_CHAT_URL`,
   `api.kimi.ai/coding/v1` overseas) and ids (`k3.1-pro`, `k3.1-pro-highspeed`, `k3`); requests
   name Doop in their `User-Agent`, as Kimi Code's terms ask of every third-party tool.
+- **Mistral API key** — a La Plateforme (console.mistral.ai) key running Mistral Large 4,
+  Small 4 and the Ministral 3 family (all with vision) through `MISTRAL_CHAT_URL`
+  (`api.mistral.ai/v1/chat/completions`); the menu lives in
+  [`shared/modelMenu.ts`](shared/modelMenu.ts).
+- **Le Chat subscription** — sign in with your Mistral account (OIDC browser flow, the same one
+  the Mistral Vibe CLI uses, with its public client id as the default `MISTRAL_OAUTH_CLIENT_ID`).
+  The picker's lineup is the account's live `/v1/model-catalog` (the same catalog the Vibe CLI
+  reads, so hosted third-party models like GLM and DeepSeek show up too; cached 30 min, with a
+  curated fallback roster). Runs go through `api.mistral.ai`'s Chat Completions, authenticated by
+  the OIDC id token with your organization/workspace (read from `/v1/users/me/workspaces`) in
+  `x-external-*` headers, and the reasoning-effort picker rides the request as Mistral's
+  `reasoning_effort`. The selected model's catalog controls image support and effort choices,
+  including `none` where supported. A saved model survives cache expiry and server restarts;
+  if it cannot be resolved, the task fails explicitly instead of running a different model.
+  Setting `MISTRAL_OAUTH_WORKSPACE_ID` requires that exact workspace to be found at sign-in.
+  No API key involved.
 - **Gemini cloud pilot** — an operator-managed prototype running the official Gemini CLI in an
   isolated worker using Google sign-in. Disabled by default; see the
   [pilot setup and verification guide](docs/gemini-cloud-pilot.md).
@@ -503,26 +536,33 @@ authenticate over OAuth and drive the canvas from outside, on your own subscript
 Three paths, same canvas: the Doop Agent on our key (free tier), the Doop Agent on your key, or your
 own agent over MCP.
 
-| Variable                        | Default                    | What it does                                                                         |
-| ------------------------------- | -------------------------- | ------------------------------------------------------------------------------------ |
-| `DOOP_AGENT_PROVIDER`           | `anthropic`                | What the free tier runs on: `anthropic` \| `azure`                                   |
-| `ANTHROPIC_API_KEY`             | _unset_                    | Pays for the free Doop Agent tier (default provider) and the distiller               |
-| `AZURE_OPENAI_ENDPOINT`         | _unset_                    | The free tier's Azure OpenAI resource, when `DOOP_AGENT_PROVIDER=azure`              |
-| `AZURE_OPENAI_API_KEY`          | _unset_                    | A key of that resource                                                               |
-| `AZURE_OPENAI_DEPLOYMENT`       | _unset_                    | The deployment the free tier runs on                                                 |
-| `AZURE_OPENAI_API_VERSION`      | _unset_                    | Pins an `api-version` query parameter; the v1 surface needs none                     |
-| `AZURE_OPENAI_REASONING_EFFORT` | _unset_                    | Reasoning effort on Azure runs; unset sends none (non-reasoning-safe)                |
-| `RESIDENT_TASK_LIMIT`           | `0`                        | Free Doop Agent tasks per account; `0` means a connected account from the first task |
-| `DOOP_AGENT_MODEL`              | `claude-opus-5-5`          | Model for the Doop Agent on the server's Anthropic key                               |
-| `DOOP_AGENT_OPENAI_MODEL`       | `gpt-6.2-sol`              | Default tier on a user's account; each user can pick another in Settings             |
-| `DOOP_AGENT_OPENAI_EFFORT`      | `medium`                   | Default reasoning effort on a user's OpenAI account; each user can pick low–xhigh    |
-| `DOOP_AGENT_OPENROUTER_MODEL`   | `moonshotai/kimi-k3.1-pro` | Default model on a connected OpenRouter key                                          |
-| `DOOP_AGENT_GEMINI_MODEL`       | `gemini-4-hydrogen`        | Default model on a connected Gemini key                                              |
-| `DOOP_AGENT_DEEPSEEK_MODEL`     | `deepseek-flash`           | Default model on a connected DeepSeek key                                            |
-| `DOOP_AGENT_KIMI_MODEL`         | `kimi-k3.1-pro`            | Default model on a connected Kimi key                                                |
-| `DOOP_AGENT_KIMI_CODE_MODEL`    | `k3.1-pro`                 | Default model on a connected Kimi Code plan                                          |
-| `CHATGPT_CONNECT_DISABLED`      | _unset_                    | `1` hides the ChatGPT flow, leaving the API-key path                                 |
-| `DOOP_DISTILL_MODEL`            | `claude-haiku-5-5`         | Model for the guideline distiller                                                    |
+| Variable                        | Default                                | What it does                                                                         |
+| ------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------ |
+| `DOOP_AGENT_PROVIDER`           | `anthropic`                            | What the free tier runs on: `anthropic` \| `azure` \| `mistral`                      |
+| `ANTHROPIC_API_KEY`             | _unset_                                | Pays for the free Doop Agent tier (default provider) and the distiller               |
+| `MISTRAL_API_KEY`               | _unset_                                | Pays for the free tier when `DOOP_AGENT_PROVIDER=mistral` (La Plateforme key)        |
+| `DOOP_AGENT_MISTRAL_MODEL`      | `mistral-large-4`                      | The free tier's Mistral model, and the default for connected Mistral keys            |
+| `MISTRAL_OAUTH_ISSUER`          | `https://auth.mistral.ai`              | OIDC issuer for Le Chat subscription sign-in                                         |
+| `MISTRAL_OAUTH_CLIENT_ID`       | `829da7e7-628f-4795-829a-8cca609c76d4` | Public OIDC client for Le Chat sign-in (the Vibe CLI's own); empty switches it off   |
+| `MISTRAL_OAUTH_REDIRECT_URI`    | `http://127.0.0.1:8766/callback`       | Loopback redirect the client has registered                                          |
+| `MISTRAL_OAUTH_CALLBACK_PORT`   | `8766`                                 | Loopback port Doop listens on during the sign-in                                     |
+| `MISTRAL_OAUTH_WORKSPACE_ID`    | _unset_                                | Pin a workspace when the account belongs to several (first one wins otherwise)       |
+| `AZURE_OPENAI_ENDPOINT`         | _unset_                                | The free tier's Azure OpenAI resource, when `DOOP_AGENT_PROVIDER=azure`              |
+| `AZURE_OPENAI_API_KEY`          | _unset_                                | A key of that resource                                                               |
+| `AZURE_OPENAI_DEPLOYMENT`       | _unset_                                | The deployment the free tier runs on                                                 |
+| `AZURE_OPENAI_API_VERSION`      | _unset_                                | Pins an `api-version` query parameter; the v1 surface needs none                     |
+| `AZURE_OPENAI_REASONING_EFFORT` | _unset_                                | Reasoning effort on Azure runs; unset sends none (non-reasoning-safe)                |
+| `RESIDENT_TASK_LIMIT`           | `0`                                    | Free Doop Agent tasks per account; `0` means a connected account from the first task |
+| `DOOP_AGENT_MODEL`              | `claude-opus-5-5`                      | Model for the Doop Agent on the server's Anthropic key                               |
+| `DOOP_AGENT_OPENAI_MODEL`       | `gpt-6.2-sol`                          | Default tier on a user's account; each user can pick another in Settings             |
+| `DOOP_AGENT_OPENAI_EFFORT`      | `medium`                               | Default reasoning effort on a user's OpenAI account; each user can pick low–xhigh    |
+| `DOOP_AGENT_OPENROUTER_MODEL`   | `moonshotai/kimi-k3.1-pro`             | Default model on a connected OpenRouter key                                          |
+| `DOOP_AGENT_GEMINI_MODEL`       | `gemini-4-hydrogen`                    | Default model on a connected Gemini key                                              |
+| `DOOP_AGENT_DEEPSEEK_MODEL`     | `deepseek-flash`                       | Default model on a connected DeepSeek key                                            |
+| `DOOP_AGENT_KIMI_MODEL`         | `kimi-k3.1-pro`                        | Default model on a connected Kimi key                                                |
+| `DOOP_AGENT_KIMI_CODE_MODEL`    | `k3.1-pro`                             | Default model on a connected Kimi Code plan                                          |
+| `CHATGPT_CONNECT_DISABLED`      | _unset_                                | `1` hides the ChatGPT flow, leaving the API-key path                                 |
+| `DOOP_DISTILL_MODEL`            | `claude-haiku-5-5`                     | Model for the guideline distiller                                                    |
 
 `RESIDENT_TASK_LIMIT` is the free-tier meter. By default it is `0`: the Doop Agent only runs once
 the user connects a model account (any of the kinds above) — a connected
@@ -625,7 +665,9 @@ etc.), alongside email/password — not a replacement for it. Set `OIDC_ISSUER`,
 `OIDC_CLIENT_ID`, and `OIDC_CLIENT_SECRET` together to enable it; a partial set refuses
 to boot rather than run with SSO half-configured. `OIDC_SCOPES` (default
 `openid email profile`) and `OIDC_PROVIDER_NAME` (default `SSO`, shown on the login
-button — e.g. `Zitadel`) are optional. Signing in via SSO links to an existing
+button — e.g. `Zitadel`) are optional. Register
+`<BETTER_AUTH_URL>/api/auth/oauth2/callback/oidc` as the redirect URI at the provider.
+Signing in via SSO links to an existing
 email/password account when the emails match and the provider marks the email
 verified, and this works even on an instance with no SMTP configured, where a
 local account could otherwise never verify on its own. SSO alone never grants
@@ -1179,8 +1221,8 @@ contributors sign the [CLA](CLA.md); a bot asks for it on your first upstream PR
 | Command                           | What it does                                                                      |
 | --------------------------------- | --------------------------------------------------------------------------------- |
 | `bun run test`                    | Vitest over `tests/`: unit tests plus integration tests that boot the real server |
-| `bun run typecheck`               | `tsgo`, the native TypeScript compiler                                            |
-| `bun run lint` / `bun run format` | oxlint + ESLint / Prettier                                                        |
+| `bun run typecheck`               | `tsc`, the native TypeScript 7 compiler                                           |
+| `bun run lint` / `bun run format` | oxlint / Prettier                                                                 |
 | `bun run doc-lint`                | Checks that `CLAUDE.md` and `.context/` stay in step with the code                |
 | `bun run storybook`               | The component catalogue on :6006                                                  |
 

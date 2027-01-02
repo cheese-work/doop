@@ -61,7 +61,7 @@ const brief = (list: Awaited<ReturnType<typeof rows>>) =>
   list.map((r) => ({ kind: r.kind, agentId: r.agentId, taskId: r.taskId, userId: r.userId, source: r.source }))
 
 beforeEach(() => {
-  for (const canvas of store.allCanvases()) store.deleteCanvas(sys, canvas.id)
+  for (const canvas of [...store.canvases.values()]) store.deleteCanvas(sys, canvas.id)
 })
 
 describe('one row per writer on every frame mutator', () => {

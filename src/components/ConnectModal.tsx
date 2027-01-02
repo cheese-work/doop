@@ -11,6 +11,7 @@ import { ClaudeDesktopInstall } from './ClaudeDesktopInstall'
 import { canAddToClaudeDesktop, claudeConnectorInstallUrl } from '../lib/claudeConnection'
 import { CursorInstall } from './CursorInstall'
 import { CodexInstall } from './CodexInstall'
+import { VibeInstall } from './VibeInstall'
 import { AppIcon, type AppIconBrand } from './ui/brand-mark'
 import { Button } from './ui/button'
 import { ChoiceList, ChoiceRow } from './ui/choice-list'
@@ -30,7 +31,7 @@ import { isDesktopShell } from '../lib/shell'
  * the prompt bar's allowance meter — not here.
  */
 
-type AgentId = 'claude-code' | 'claude' | 'chatgpt' | 'codex' | 'cursor' | 'mcp' | 'headless'
+type AgentId = 'claude-code' | 'claude' | 'chatgpt' | 'codex' | 'vibe' | 'cursor' | 'mcp' | 'headless'
 type View = 'agents' | AgentId
 type ClaudeConnection = 'desktop' | 'web'
 /** how a generic MCP client signs in: a person approves it in a browser, or it sends an agent key */
@@ -49,6 +50,7 @@ const AGENTS: AgentOption[] = [
   { id: 'claude', name: 'Claude', blurb: 'connect.blurbClaude', icon: 'claude' },
   { id: 'chatgpt', name: 'ChatGPT', blurb: 'connect.blurbChatgpt', icon: 'openai' },
   { id: 'codex', name: 'Codex', blurb: 'connect.blurbCodex', icon: 'codex' },
+  { id: 'vibe', name: 'Mistral Vibe', blurb: 'connect.blurbVibe', icon: 'mistral' },
   { id: 'cursor', name: 'Cursor', blurb: 'connect.blurbCursor', icon: 'cursor' },
   { id: 'mcp', nameKey: 'connect.otherClientName', blurb: 'connect.blurbOtherClient', icon: 'mcp' },
   { id: 'headless', nameKey: 'connect.headlessName', blurb: 'connect.blurbHeadless', icon: 'headless' },
@@ -347,6 +349,23 @@ function agentSteps(
             title: t('connect.codexSignInTitle'),
             body: t('connect.codexSignInBody'),
             code: 'codex mcp login doop',
+          },
+          pointAt,
+        ],
+      }
+    case 'vibe':
+      return {
+        lede: t('connect.vibeLede'),
+        steps: [
+          {
+            title: t('connect.vibeAddTitle'),
+            body: t('connect.vibeAddBody'),
+            action: <VibeInstall mcpUrl={mcpUrl} canvasId={canvasId} />,
+          },
+          {
+            title: t('connect.vibeSignInTitle'),
+            body: t('connect.vibeSignInBody'),
+            code: '/mcp login doop',
           },
           pointAt,
         ],

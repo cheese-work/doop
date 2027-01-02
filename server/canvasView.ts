@@ -8,6 +8,7 @@ import { auth } from './auth.ts'
 import { isAgentKeySecret, verifyAgentKey } from './agentKeys.ts'
 import { rememberPending, takePending } from './editorConnect.ts'
 import { store } from './store.ts'
+import { mcpGrant } from './mcpOAuth.ts'
 import { canvasRole } from './access.ts'
 import { detectMountUrl, isSafeMountPath } from '../shared/mountApps.ts'
 import { env } from './env.ts'
@@ -33,20 +34,23 @@ export function viewCookie(headers: IncomingHttpHeaders): string | undefined {
 export async function validView(id: string | undefined): Promise<View | null> {
   const view = id ? views.get(id) : undefined
   if (!view || view.expires <= Date.now()) return null
-  const headers = new Headers({ authorization: `Bearer ${view.bearer}` })
   const session = isAgentKeySecret(view.bearer)
     ? await verifyAgentKey(view.bearer)
-    : await auth.api.getMcpSession({ headers }).catch(() => null)
+    : await mcpGrant(view.bearer).catch(() => null)
   const canvas = store.getCanvas(view.canvasId)
   // The general MCP ban helper caches for a minute; a view must end on the next check.
   const [account] = await db.select({ banned: user.banned }).from(user).where(eq(user.id, view.userId))
-  return session?.userId === view.userId && account && !account.banned && canvas && canvasRole(view.userId, canvas)
+  return session?.userId === view.userId &&
+    account &&
+    !account.banned &&
+    canvas &&
+    (await canvasRole(view.userId, canvas))
     ? view
     : null
 }
 export async function mintView(userId: string, canvasId: string, bearer: string) {
   const canvas = store.getCanvas(canvasId)
-  if (!canvas || !canvasRole(userId, canvas)) throw new Error('no canvas access')
+  if (!canvas || !(await canvasRole(userId, canvas))) throw new Error('no canvas access')
   await store.load(canvasId)
   const ticket = rememberPending(tickets, { userId, canvasId, bearer, expires: Date.now() + 60000 })
   return { url: `${env.CANVAS_VIEW_ORIGIN ?? env.BETTER_AUTH_URL}/canvas-view#${ticket}`, expires_in: 60 }

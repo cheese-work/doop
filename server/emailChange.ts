@@ -208,7 +208,7 @@ export function emailChangeGuard({ allowedDomains }: { allowedDomains: string[] 
             if ((session.session as { impersonatedBy?: string | null }).impersonatedBy)
               throw failed(EMAIL_CHANGE_REFUSALS.viewingAs)
             /* another account's session (INVALID_USER), or an account that is
-               gone, changed already or deleted (USER_NOT_FOUND): better-auth says so */
+               gone or deleted (USER_NOT_FOUND) or changed already (INVALID_TOKEN): better-auth says so */
             if (session.user.email !== change.from) return
             /* taken since the change was asked for: the update would fail on the unique email */
             if (await ctx.context.internalAdapter.findUserByEmail(change.to)) throw failed(EMAIL_CHANGE_REFUSALS.inUse)

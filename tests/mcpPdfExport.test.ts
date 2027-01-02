@@ -7,6 +7,9 @@ import { findBrowserPath } from '../server/screenshot.ts'
 import { store } from '../server/store.ts'
 import type { Canvas, Frame } from '../shared/types.ts'
 
+/* access reads from the server's memory: there is no database here */
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
+
 /** export_frame's PDF format: the file comes back inside the tool result. */
 
 const OWNER_ID = 'pdf-owner'

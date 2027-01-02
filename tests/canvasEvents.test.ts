@@ -7,6 +7,7 @@ import type { AgentTask, Frame } from '../shared/types.ts'
 vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
   inheritedAuthors: () => [],
+  readTasks: async () => ({ tasks: [], feedback: [] }),
   refreshAssetRefs: () => {},
   saveFrame: () => {},
   saveFrameNow: async () => {},
@@ -17,6 +18,8 @@ vi.mock('../server/db/persist.ts', () => ({
   saveNewComment: async () => {},
   findCommentRow: async () => undefined,
   loadCommentThread: async () => [],
+  readComments: async () => [],
+  hasOpenAgentComments: async () => false,
   saveActivity: () => {},
   saveDecision: () => {},
   saveProposal: () => {},
@@ -54,7 +57,7 @@ const card = (): AgentTask => ({
 let seen: { canvasId: string; event: import('../server/events.ts').CanvasEvent }[]
 let broadcasts: string[]
 
-beforeEach(() => {
+beforeEach(async () => {
   seen = []
   broadcasts = []
   actions.wire(
@@ -64,11 +67,10 @@ beforeEach(() => {
   actions.hydrateLogs({
     tasks: new Map([[CANVAS, [card()]]]),
     feedback: new Map(),
-    comments: new Map([[CANVAS, []]]),
-    activity: new Map(),
     decisions: new Map(),
     proposals: new Map(),
   })
+  actions.setComments(CANVAS, [])
   vi.spyOn(store, 'getFrame').mockImplementation((id) => (id === FRAME.id ? FRAME : undefined))
   /* a comment stamps its element's id into the frame: apply it to the fixture */
   vi.spyOn(store, 'updateFrame').mockImplementation((_ctx, id, patch) => {
@@ -109,22 +111,20 @@ describe('what is an event', () => {
     expect(seen).toEqual([{ canvasId: CANVAS, event: { type: 'frame.created', frame: FRAME, actor: alice } }])
   })
 
-  it('a board card finishing or failing — once', () => {
-    actions.completeCard(CANVAS, 't1')
-    actions.completeCard(CANVAS, 't1')
+  it('a board card finishing or failing — once', async () => {
+    await actions.completeCard(CANVAS, 't1')
+    await actions.completeCard(CANVAS, 't1')
     expect(seen.map((s) => s.event.type)).toEqual(['task.completed'])
     actions.hydrateLogs({
       tasks: new Map([[CANVAS, [card()]]]),
       feedback: new Map(),
-      comments: new Map(),
-      activity: new Map(),
       decisions: new Map(),
       proposals: new Map(),
     })
     /* a card hydrated mid-flight is failed as interrupted at boot; a human retry reopens it */
-    actions.retryCard(CANVAS, 't1', 'alice')
-    actions.failCard(CANVAS, 't1', 'rate limited')
-    actions.failCard(CANVAS, 't1', 'the runner gave up too') // a second report of the same failure
+    await actions.retryCard(CANVAS, 't1', 'alice')
+    await actions.failCard(CANVAS, 't1', 'rate limited')
+    await actions.failCard(CANVAS, 't1', 'the runner gave up too') // a second report of the same failure
     expect(seen.filter((s) => s.event.type === 'task.failed')).toHaveLength(1)
     expect(seen.at(-1)!.event).toMatchObject({ type: 'task.failed', reason: 'rate limited', task: { id: 't1' } })
   })

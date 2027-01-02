@@ -2,7 +2,15 @@ import { screenBranches } from '../../shared/screenNav'
 import type { Frame } from '../../shared/types'
 import { Pressable } from './ui/pressable'
 
-export function screenNavTaps(frame: Frame, frames: readonly Frame[], onBranch: (id: string) => void) {
+export function ScreenNavTaps({
+  frame,
+  frames,
+  onBranch,
+}: {
+  frame: Frame
+  frames: readonly Frame[]
+  onBranch: (id: string) => void
+}) {
   return screenBranches(frame, frames).map(({ key, name, target, area }, index) => {
     if (!area) return null
     const [left, top, right, bottom] = area

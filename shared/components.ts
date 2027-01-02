@@ -9,6 +9,7 @@
  * Spec: .context/specs/components.md.
  */
 
+import { sameMarkup } from './attrAngles.ts'
 import { DOOP_ATTR_PREFIX } from './doopAttrs.ts'
 
 export const USE_TAG = 'doop-use'
@@ -137,7 +138,9 @@ export function rendersSame(
   a: Pick<ComponentDef, 'template' | 'props'>,
   b: Pick<ComponentDef, 'template' | 'props'>,
 ): boolean {
-  return a.template === b.template && (a.props === b.props || JSON.stringify(a.props) === JSON.stringify(b.props))
+  return (
+    sameMarkup(a.template, b.template) && (a.props === b.props || JSON.stringify(a.props) === JSON.stringify(b.props))
+  )
 }
 
 /** What a component rendered from at the revision an instance is marked with: the

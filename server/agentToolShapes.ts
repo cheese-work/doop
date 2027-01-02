@@ -1,5 +1,6 @@
 import { composeShape } from './composeAgent.ts'
 import { z } from 'zod'
+import { keyed } from '../shared/schemaFields.ts'
 import { AGENT_IDEA_CATEGORIES, AGENT_ISSUE_CATEGORIES, MAX_AGENT_FEEDBACK_CHARS } from '../shared/agentFeedback.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
 import { MAX_TOKEN_DESCRIPTION, TOKEN_TYPES } from '../shared/designTokens.ts'
@@ -19,6 +20,9 @@ import { IMAGE_ASPECTS, IMAGE_QUALITIES } from './imageGen.ts'
  * Tool descriptions stay with each surface. The component tools keep their shapes beside their handlers
  * (componentTools.ts); tests/agentToolParity.test.ts holds both surfaces to these.
  */
+
+/** A tool's parameters by name: what MCP registers and the Doop Agent turns into an object schema. */
+export type ToolShape = Record<string, z.ZodType>
 
 const pageId = (description: string) => z.string().optional().describe(description)
 
@@ -92,8 +96,7 @@ export const TOOL_SHAPES = {
           name: z.string().describe('CSS custom property name, e.g. "--color-primary"'),
           type: z.enum(TOKEN_TYPES),
           value: z.union([z.string(), z.number()]),
-          themes: z
-            .record(z.string(), z.union([z.string(), z.number()]))
+          themes: keyed(z.union([z.string(), z.number()]))
             .optional()
             .describe(
               'The value under a theme where it differs, e.g. { "dark": "#fff" }; a new theme name declares it',
@@ -112,8 +115,7 @@ export const TOOL_SHAPES = {
           new_name: z.string().optional(),
           type: z.enum(TOKEN_TYPES).optional(),
           value: z.union([z.string(), z.number()]).optional(),
-          themes: z
-            .record(z.string(), z.union([z.string(), z.number(), z.null()]))
+          themes: keyed(z.union([z.string(), z.number(), z.null()]))
             .optional()
             .describe("Theme values to set, merged in; null removes that theme's value"),
           description: z.string().max(MAX_TOKEN_DESCRIPTION).optional(),
@@ -193,6 +195,9 @@ export const TOOL_SHAPES = {
   },
   get_prototype: {
     offset: z.number().int().nonnegative().optional().describe('Start at 0 and pass nextOffset to read the next batch'),
+  },
+  set_canvas_thumbnail: {
+    frame_id: z.string().nullable().describe('The frame to show, or null for the default'),
   },
   set_prototype_start: {
     pageId: pageId("Page ID from get_canvas; defaults to the start frame's page"),
@@ -316,6 +321,6 @@ export const TOOL_SHAPES = {
     frame_id: z.string(),
     status: z.enum(['ready_for_dev', 'draft']),
   },
-} satisfies Record<string, z.ZodRawShape>
+} satisfies Record<string, ToolShape>
 
 export type SharedToolName = keyof typeof TOOL_SHAPES

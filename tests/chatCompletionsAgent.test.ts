@@ -6,6 +6,7 @@ import {
   deepseekConfig,
   geminiConfig,
   kimiConfig,
+  lechatConfig,
   openrouterConfig,
   runChatCompletionsTurn,
 } from '../server/chatCompletionsAgent.ts'
@@ -172,6 +173,35 @@ describe('fromCompletion', () => {
     )
     expect(() => fromCompletion({ error: { message: 'internal blip' } }, 'OpenRouter')).toThrow(/internal blip/)
   })
+
+  it('reads content given as an array of parts (Mistral reasoning models)', () => {
+    const res = fromCompletion(
+      {
+        choices: [
+          {
+            finish_reason: 'end_turn',
+            message: {
+              content: [
+                {
+                  type: 'thinking',
+                  thinking: [{ type: 'text', text: 'let me think' }],
+                  signature: 'opaque',
+                  closed: true,
+                },
+                { type: 'text', text: 'Here it is.' },
+              ],
+            },
+          },
+        ],
+      },
+      'Le Chat',
+    )
+    expect(res.stop_reason).toBe('end_turn')
+    expect(res.content).toEqual([
+      { type: 'thinking', thinking: 'let me think', signature: '' },
+      { type: 'text', text: 'Here it is.' },
+    ])
+  })
 })
 
 describe('the request', () => {
@@ -197,6 +227,22 @@ describe('the request', () => {
     expect(body.model).toBe('moonshotai/kimi-k2.6')
     expect(body.max_tokens).toBe(16000)
     expect(body.tool_choice).toBe('auto')
+  })
+
+  it('sends a Le Chat turn with the id token, tenant headers and reasoning effort', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), { status: 200 }))
+    await runChatCompletionsTurn(lechatConfig('id-token', 'org-1', 'ws-1', 'glm-5.3', false, 'high'), req)
+    const [url, init] = fetchSpy.mock.calls[0]!
+    expect(String(url)).toBe('https://api.mistral.ai/v1/chat/completions')
+    const headers = init!.headers as Record<string, string>
+    expect(headers.Authorization).toBe('Bearer id-token')
+    expect(headers['x-external-organization-id']).toBe('org-1')
+    expect(headers['x-external-workspace-id']).toBe('ws-1')
+    const body = JSON.parse(String(init!.body)) as Record<string, unknown>
+    expect(body.model).toBe('glm-5.3')
+    expect(body.reasoning_effort).toBe('high')
   })
 
   it('sends Gemini turns to Google’s OpenAI-compatibility endpoint', async () => {
@@ -350,4 +396,55 @@ describe('Gemini thought signatures', () => {
     })
     expect(plainCall).not.toHaveProperty('extra_content')
   })
+})
+
+it('replays native Mistral thinking chunks and signatures on the next tool turn', async () => {
+  const native = [
+    {
+      type: 'thinking',
+      thinking: [
+        { type: 'text', text: 'Consider the layout' },
+        { type: 'reference', reference_ids: [1] },
+      ],
+      signature: 'opaque-signature',
+      closed: true,
+    },
+    { type: 'text', text: 'I will inspect it.' },
+  ]
+  const fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: 'tool_calls',
+              message: {
+                content: native,
+                tool_calls: [{ id: 'toolu_1', type: 'function', function: { name: 'screenshot', arguments: '{}' } }],
+              },
+            },
+          ],
+        }),
+      ),
+    )
+    .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: 'Done' } }] })))
+  const config = lechatConfig('id', 'org', 'ws', 'mistral-large-4-0', true, 'high')
+  const first = await runChatCompletionsTurn(config, {
+    system: 'sys',
+    tools: [TOOL],
+    messages: [{ role: 'user', content: 'inspect' }],
+    maxTokens: 1024,
+  })
+  expect(first.content[0]).toMatchObject({ type: 'thinking', thinking: 'Consider the layout' })
+  await runChatCompletionsTurn(config, {
+    system: 'sys',
+    tools: [TOOL],
+    messages: [{ role: 'assistant', content: first.content }, toolResultWithImage()],
+    maxTokens: 1024,
+  })
+  const sent = JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))
+  expect(sent.messages[1].content).toEqual(native)
+  expect(sent.messages[1].tool_calls[0].id).toBe('toolu_1')
+  expect(sent.messages[1]).not.toHaveProperty('reasoning_content')
 })

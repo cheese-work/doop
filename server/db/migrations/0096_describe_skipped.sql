@@ -1,0 +1,1 @@
+ALTER TABLE "assets" ADD COLUMN IF NOT EXISTS "describe_skipped" text;

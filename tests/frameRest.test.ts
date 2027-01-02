@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Actor, Canvas, Frame, FrameVersion, ServerMessage } from '../shared/types.ts'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { comparableMarkup } from '../shared/attrAngles.ts'
 
 /* The database, as far as this file needs one: a frame's row holds it at rest, as the real
    persist layer writes it (server/frameRest.ts), and a read gives the row back. */
@@ -27,10 +28,12 @@ vi.mock('../server/db/persist.ts', () => {
     saveFrameNow: async (f: Frame) => save(f),
     deleteFrame: (id: string) => void rows.frames.delete(id),
     saveFrameVersion: (version: FrameVersion) => void rows.versions.push(version.frameId),
+    readComponentRevisions: async () => new Map(),
     loadFrameHtml: async (ids: readonly string[]) =>
       new Map(ids.flatMap((id) => (rows.frames.has(id) ? [[id, rows.frames.get(id)!] as const] : []))),
     loadOneFrameHtml: async (id: string) => rows.frames.get(id),
     frameWritePending: () => false,
+    componentWritePending: () => false,
     retryFrameWrite: () => {},
     refreshAssetRefs: (f: Frame) => void rows.refreshed.push(f.id),
     saveComponent: () => {},
@@ -225,10 +228,16 @@ describe('a frame at rest', () => {
     const reordered = html(page.id).replace(/(<h2[^>]*>T<\/h2>)(<div class="body"[\s\S]*?<\/div>)/, '$2$1')
     actions.updateFrame(page.id, { html: reordered }, human)
     const rendered = html(page.id)
-    expect(rendered).toMatch(new RegExp(`${DOOP_ATTR.overrides}="[^"]*<doop-use component=`))
-    /* read as stored written out: nothing in it is a reference to expand */
-    expect(awake(canvas.id, rendered)).toBe(rendered)
-    expect(upToDate(canvas, page.id, rendered)).toBe(rendered)
+    expect(rendered).toMatch(new RegExp(`${DOOP_ATTR.overrides}="[^"]*&lt;doop-use component=`))
+    /* up to parse5 8.0 the attribute held it unescaped, as frames stored then still do
+       (shared/attrAngles.ts): `<doop-use` standing in the source, and still an attribute's text */
+    const older = comparableMarkup(rendered)
+    expect(older).toMatch(new RegExp(`${DOOP_ATTR.overrides}="[^"]*<doop-use component=`))
+    for (const source of [rendered, older]) {
+      /* read as stored written out: nothing in it is a reference to expand */
+      expect(awake(canvas.id, source)).toBe(source)
+      expect(upToDate(canvas, page.id, source)).toBe(source)
+    }
     const stored = expectLossless(page.id)
     expect(stored).not.toContain(DOOP_ATTR.instance)
   })

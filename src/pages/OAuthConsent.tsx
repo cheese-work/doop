@@ -26,15 +26,16 @@ function failureOf(err: unknown, fallback: PlainMessageKey): Failure {
 
 export function OAuthConsent({ email }: { email: string }) {
   const t = useT()
-  const code = new URLSearchParams(location.search).get('consent_code') ?? ''
+  /* the authorize request, signed by the server, which opened this page with it as its
+     query; the server reads the client from it and records the answer against it */
+  const oauthQuery = location.search.replace(/^\?/, '')
   const [client, setClient] = useState<{ name: string } | null>(null)
   const [error, setError] = useState<Failure | null>(null)
   const [busy, setBusy] = useState(false)
-  const endpoint = `/api/mcp-consent/${encodeURIComponent(code)}`
 
   useEffect(() => {
     const controller = new AbortController()
-    fetch(endpoint, { signal: controller.signal })
+    fetch(`/api/mcp-consent?oauth_query=${encodeURIComponent(oauthQuery)}`, { signal: controller.signal })
       .then(async (res) => {
         if (!res.ok) throw new ConsentError('auth.consentExpired')
         return res.json() as Promise<{ name: string }>
@@ -44,16 +45,16 @@ export function OAuthConsent({ email }: { email: string }) {
         if (!controller.signal.aborted) setError(failureOf(err, 'auth.consentLoadFailed'))
       })
     return () => controller.abort()
-  }, [endpoint])
+  }, [oauthQuery])
 
   async function respond(accept: boolean) {
     setBusy(true)
     setError(null)
     try {
-      const res = await fetch(endpoint, {
+      const res = await fetch('/api/mcp-consent', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ accept }),
+        body: JSON.stringify({ accept, oauth_query: oauthQuery }),
       })
       if (!res.ok) throw new ConsentError('auth.consentFinishFailedRetry')
       const result = (await res.json()) as { redirectURI: string }

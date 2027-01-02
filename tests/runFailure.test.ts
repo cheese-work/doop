@@ -7,11 +7,14 @@ import { shellResult } from '../server/localAgentRuns.ts'
 const mocks = vi.hoisted(() => ({ pickModel: vi.fn() }))
 
 vi.mock('../server/db/persist.ts', () => ({
+  readTasks: async () => ({ tasks: [], feedback: [] }),
   refreshAssetRefs: () => {},
   saveCanvas: () => {},
   saveTask: () => {},
   saveFeedback: () => {},
   saveComment: () => {},
+  readComments: async () => [],
+  hasOpenAgentComments: async () => false,
   saveActivity: () => {},
   saveDecision: () => {},
   saveProposal: () => {},
@@ -93,7 +96,6 @@ describe('a harness run that does not succeed', () => {
     mocks.pickModel.mockReset()
   })
 
-  /** one card through one desktop run answering `result`; the card once it fails */
   /** a desktop Claude connection whose run answers `result` */
   function harness(result: LocalAgentResult) {
     return {
@@ -125,16 +127,16 @@ describe('a harness run that does not succeed', () => {
     actions.hydrateLogs({
       tasks: new Map([[canvasId, [card]]]),
       feedback: new Map(),
-      comments: new Map(),
-      activity: new Map(),
       decisions: new Map(),
       proposals: new Map(),
     })
     mocks.pickModel.mockResolvedValue(model)
     const resident = await import('../server/resident.ts')
     resident.onFeedback(canvasId)
-    await vi.waitFor(() => expect(actions.getTasks(canvasId).find((t) => t.id === id)?.failedAt).toBeDefined())
-    return { card: actions.getTasks(canvasId).find((t) => t.id === id)!, runHarness: model.runHarness as Mock }
+    await vi.waitFor(async () =>
+      expect((await actions.tasks(canvasId)).find((t) => t.id === id)?.failedAt).toBeDefined(),
+    )
+    return { card: (await actions.tasks(canvasId)).find((t) => t.id === id)!, runHarness: model.runHarness as Mock }
   }
 
   it('puts what the desktop CLI said on the card', async () => {

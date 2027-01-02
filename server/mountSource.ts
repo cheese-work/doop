@@ -4,11 +4,10 @@
  * to a canvas connected to it, and only once GitHub confirms that repository has the built commit. What cannot be
  * established says `unknown`; nothing is read out of the mount's folder name alone.
  */
-import { hasDurableCanvasAccess } from './access.ts'
+import { canvasesFor } from './access.ts'
 import { env } from './env.ts'
 import * as github from './github.ts'
 import { readMountFile } from './mountFrames.ts'
-import { store } from './store.ts'
 import { mountSlug, type MountedApp } from '../shared/mountApps.ts'
 import { mountNames, mountRef } from '../shared/mountSwitch.ts'
 import { framePageId } from '../shared/pages.ts'
@@ -63,7 +62,7 @@ async function readBuild(app: string, mount: string): Promise<Build> {
 
 /** One per tool call: the repositories this account may hear about, each question asked of GitHub once. */
 async function repositoriesOf(userId: string | undefined): Promise<{ conns: github.GithubConnection[]; read: Read }> {
-  const mine = store.allCanvases().filter((c) => hasDurableCanvasAccess(userId, c))
+  const mine = userId ? await canvasesFor(userId) : []
   /* a lookup that fails leaves the source unknown; it never fails the read that asked */
   const all = await github.connectionsOn(mine.map((c) => c.id)).catch(() => [])
   const conns = [...new Map(all.map((c) => [c.repo.toLowerCase(), c])).values()]

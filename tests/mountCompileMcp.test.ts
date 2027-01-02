@@ -21,6 +21,7 @@ vi.mock('../server/db/persist.ts', () => ({
   saveFrameNow: async () => {},
   saveCanvas: () => {},
   saveTask: () => {},
+  readTasks: async () => ({ tasks: [], feedback: [] }),
   saveFeedback: () => {},
   saveComment: () => {},
   saveNewComment: async () => {},
@@ -31,6 +32,7 @@ vi.mock('../server/db/persist.ts', () => ({
   saveProposal: () => {},
 }))
 vi.mock('../server/resident.ts', () => ({ onFeedback: () => {} }))
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/distill.ts', () => ({ onDecision: () => {} }))
 
 const OWNER_ID = 'owner-1'
@@ -453,11 +455,10 @@ describe('get_comments on a layer-pinned mount comment', () => {
     actions.hydrateLogs({
       tasks: new Map(),
       feedback: new Map(),
-      comments: new Map([[CANVAS.id, []]]),
-      activity: new Map([[CANVAS.id, []]]),
       decisions: new Map([[CANVAS.id, []]]),
       proposals: new Map(),
     })
+    actions.setComments(CANVAS.id, [])
     vi.spyOn(store, 'getFrame').mockImplementation((id: string) => (id === FRAME.id ? FRAME : undefined))
   })
 

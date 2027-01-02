@@ -8,7 +8,7 @@
   (auto-imported).
 - [RELEASE.md](RELEASE.md) - Self-host, deploy and the desktop, extension and CLI release
   pipelines; open it before releasing or changing one of them.
-- [@CODESTYLE.md](CODESTYLE.md) - ESLint/Prettier/commitlint crib sheet (auto-imported).
+- [@CODESTYLE.md](CODESTYLE.md) - oxlint/Prettier/commitlint crib sheet (auto-imported).
 
 ## Subfolders
 

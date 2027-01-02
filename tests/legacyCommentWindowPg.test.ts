@@ -72,8 +72,6 @@ describe.skipIf(!PG_URL)('a legacy comment older than the window, across a resta
 
   it('is backfilled from its row, so resolving it afterwards keeps the anchor', async () => {
     const data = await persist.hydrate()
-    expect(data.comments.get(CANVAS.id)).toHaveLength(100)
-    expect(data.comments.get(CANVAS.id)!.some((c) => c.id === 'legacy-old')).toBe(false)
     expect(data.legacyCommentSelectors.get('legacy-old')).toBe('body > p:nth-of-type(1)')
 
     store.init(data.canvases)

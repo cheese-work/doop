@@ -177,7 +177,10 @@ export function setMountSnapshot(
   stale = false,
   fullUrl?: string,
 ): void {
-  if (key !== mountSnapshotKey(frameId)) return
+  if (key !== mountSnapshotKey(frameId)) {
+    if (typeof png === 'string' && png.startsWith('blob:')) URL.revokeObjectURL(png)
+    return
+  }
   const old = snapshots.get(frameId)
   if (old?.url.startsWith('blob:')) URL.revokeObjectURL(old.url)
   snapshots.set(frameId, {

@@ -7,7 +7,7 @@ adapter; the main interface and canvas are native Android views.
 
 ## Build and run
 
-Install Android Studio, its bundled JDK, SDK Platform 36, Build Tools 36.0.0,
+Install Android Studio, its bundled JDK, SDK Platform 37.2, Build Tools 36.0.0,
 Platform Tools, and NDK **30.0.16248370**. Install Rust through rustup, Python 3,
 CMake, and Ninja. On Apple Silicon, use an ARM64 emulator image or an ARM64 phone.
 

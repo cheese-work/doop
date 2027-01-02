@@ -91,7 +91,7 @@ function twoPages() {
 }
 
 beforeEach(() => {
-  for (const canvas of store.allCanvases()) store.deleteCanvas(sys, canvas.id)
+  for (const canvas of [...store.canvases.values()]) store.deleteCanvas(sys, canvas.id)
 })
 
 describe('copy paths inherit the source page rows', () => {

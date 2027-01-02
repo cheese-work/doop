@@ -13,6 +13,7 @@ vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
   inheritedAuthors: () => [],
   saveTask: () => {},
+  readTasks: async () => ({ tasks: [], feedback: [] }),
   saveFeedback: () => {},
   saveComment: () => {},
   saveActivity: () => {},
@@ -26,6 +27,7 @@ vi.mock('../server/db/persist.ts', () => ({
   listFrameVersions: async () => [],
 }))
 vi.mock('../server/resident.ts', () => ({ onFeedback: () => {} }))
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/distill.ts', () => ({ onDecision: () => {} }))
 
 const actions = await import('../server/actions.ts')
@@ -648,6 +650,35 @@ describe('switch_mount_branch (RC-619)', () => {
     return { ...session, id }
   }
   const framesNow = () => store.getCanvas('c1')!.frames
+
+  it('refuses a frame update when edit access is revoked during the page load', async () => {
+    const { client, close, id } = await setup()
+    try {
+      const canvasId = 'c1'
+      const canvas = store.getCanvas(canvasId)!
+      store.canvases.set(canvasId, { ...canvas, ownerId: 'other-owner', memberIds: [OWNER] })
+      const before = structuredClone(store.getFrame(id))
+      const load = vi.spyOn(store, 'loadPages').mockImplementationOnce(async () => {
+        const revoked = { ...store.getCanvas(canvasId)!, memberIds: [] }
+        store.canvases.set(canvasId, revoked)
+        return revoked
+      })
+
+      const result = await call(client, 'upsert_mount_frame', {
+        canvasId,
+        frameId: id,
+        title: 'Updated cart',
+        mountUrl: MOUNT,
+        screen: 'Cart',
+      })
+      expect(load).toHaveBeenCalledWith(canvasId, ['p1'])
+      expect(result.isError).toBe(true)
+      expect(result.raw).toContain('no canvas with id c1 accessible to this account')
+      expect(store.getFrame(id)).toEqual(before)
+    } finally {
+      await close()
+    }
+  })
 
   it('appends a page for another branch and reuses it on the next insert', async () => {
     const { client, close } = await setup()

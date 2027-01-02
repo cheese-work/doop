@@ -1131,8 +1131,10 @@ describe('T14 comments refuse', () => {
   }
 
   type CommentRow = NonNullable<Awaited<ReturnType<typeof commentRow>>>
-  type Memory = ReturnType<typeof actions.getComments>[number]
-  const inMemory = (id: string): Memory => ({ ...actions.getComments(canvasId).find((c) => c.id === id)! })
+  type Memory = Awaited<ReturnType<typeof actions.comments>>[number]
+  const inMemory = async (id: string): Promise<Memory> => ({
+    ...(await actions.comments(canvasId)).find((c) => c.id === id)!,
+  })
   /** the columns a move rewrites, as persist writes them from the comment in memory */
   const anchorOf = (c: Memory) => ({
     frameId: c.frameId ?? null,
@@ -1196,7 +1198,7 @@ describe('T14 comments refuse', () => {
     expect((await owner.delete(`/api/frames/${frame.id}`)).status).toBe(200)
     const gone = { ...store.getDeletedFrame(frame.id)! }
     await seedAssets(frame.id, seeded)
-    const list = actions.getComments(canvasId)
+    const list = await actions.comments(canvasId)
     list.splice(0, list.length, ...list.filter((c) => c.id !== root.id && c.parentId !== root.id))
     expect(actions.commentsOnFrame(canvasId, frame.id)).toBe(false)
     const res = await purge(gone)
@@ -1221,7 +1223,7 @@ describe('T14 comments refuse', () => {
       snippet: 'moved',
     })
     expect(move.status).toBe(200)
-    const moved = inMemory(root.id)
+    const moved = await inMemory(root.id)
     expect(persist.commentWritesPending(frame.id)).toBe(1) // the held upsert is counted for F, the frame it moves onto
     expect((await owner.delete(`/api/frames/${frame.id}`)).status).toBe(200)
     const gone = { ...store.getDeletedFrame(frame.id)! }
@@ -1233,7 +1235,7 @@ describe('T14 comments refuse', () => {
     expect(await first.json()).toMatchObject({ code: 'has_comments' })
     /* trimmed from memory: only the registry and the row can still say the thread is on F. The upsert is still
        held, its row still on `from`: the purge must refuse from the registry, with nothing deleted */
-    const list = actions.getComments(canvasId)
+    const list = await actions.comments(canvasId)
     list.splice(0, list.length, ...list.filter((c) => c.id !== root.id))
     expect(actions.commentsOnFrame(canvasId, frame.id)).toBe(false)
     const calls = rig.purgeCalls
@@ -1269,8 +1271,8 @@ describe('T14 comments refuse', () => {
     expect(
       (await owner.patch(`/api/comments/${root.id}/anchor`, { frameId: g.id, x: 9, y: 9, snippet: 'to g' })).status,
     ).toBe(200)
-    const movedRoot = inMemory(root.id)
-    const movedReply = inMemory(rep.id)
+    const movedRoot = await inMemory(root.id)
+    const movedReply = await inMemory(rep.id)
     expect(persist.commentWritesPending(g.id)).toBe(2) // both held upserts are counted for G, none for F
     expect((await owner.delete(`/api/frames/${f.id}`)).status).toBe(200)
     const gone = { ...store.getDeletedFrame(f.id)! }
@@ -1387,7 +1389,7 @@ describe('T14 comments refuse', () => {
       expect(
         (await owner.patch(`/api/comments/${root.id}/anchor`, { frameId: g.id, x: 2, y: 3, snippet: 'to g' })).status,
       ).toBe(200)
-      const moved = { root: inMemory(root.id), reply: inMemory(rep.id) }
+      const moved = { root: await inMemory(root.id), reply: await inMemory(rep.id) }
       expect((await owner.delete(`/api/frames/${f.id}`)).status).toBe(200)
       const gone = { ...store.getDeletedFrame(f.id)! }
       await seedAssets(f.id, seeded)

@@ -14,7 +14,7 @@ updates:
       - /desktop
     schedule:
       interval: weekly
-      day: monday
+      day: sunday
     open-pull-requests-limit: 10
     commit-message:
       prefix: chore
@@ -22,6 +22,16 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # Moved by hand, together. A PGlite release that ships a new PostgreSQL major refuses every
+      # ./data/pg made before it, so it needs an upgrade step (server/db/pgliteUpgrade.ts);
+      # pglite-tools pins the exact pglite it works with; and `@electric-sql/pglite-pg18` is
+      # PGlite 0.5 under another name, kept at 0.5 to read the directories 0.5 wrote.
+      - dependency-name: '@electric-sql/pglite'
+      - dependency-name: '@electric-sql/pglite-tools'
+      - dependency-name: '@electric-sql/pglite-pg18'
+      # Pinned to the editor version vscode-extension/package.json's engines.vscode names.
+      - dependency-name: '@types/vscode'
 
   - package-ecosystem: cargo
     directories:
@@ -30,7 +40,7 @@ updates:
       - /ios/BlitzKit/rust
     schedule:
       interval: weekly
-      day: monday
+      day: sunday
     open-pull-requests-limit: 5
     commit-message:
       prefix: chore
@@ -45,7 +55,7 @@ updates:
     directory: /ios
     schedule:
       interval: weekly
-      day: monday
+      day: sunday
     open-pull-requests-limit: 5
     commit-message:
       prefix: chore
@@ -58,7 +68,7 @@ updates:
     directory: /android
     schedule:
       interval: weekly
-      day: monday
+      day: sunday
     open-pull-requests-limit: 5
     commit-message:
       prefix: chore
@@ -74,7 +84,7 @@ updates:
       - /.github/actions/setup-desktop
     schedule:
       interval: weekly
-      day: monday
+      day: sunday
     commit-message:
       prefix: ci
       include: scope

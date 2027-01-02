@@ -29,6 +29,23 @@ describe('matchesChord', () => {
     expect(matchesChord(optionA, { code: 'KeyA', alt: true }, true)).toBe(true)
   })
 
+  it('reads a non-Latin layout by the physical key, and a Latin one as typed', () => {
+    /* Russian: the C key types с, the R key К with ⇧ */
+    expect(matchesChord(key('с', { metaKey: true }, 'KeyC'), { key: 'c', mod: true }, true)).toBe(true)
+    expect(matchesChord(key('К', { shiftKey: true }, 'KeyR'), { key: 'r', shift: true }, true)).toBe(true)
+    expect(matchesChord(key('х', { metaKey: true }, 'BracketLeft'), { key: '[', mod: true }, true)).toBe(true)
+    /* AZERTY's A sits on KeyQ and Dvorak's J on KeyC: the letter typed wins */
+    expect(matchesChord(key('a', { metaKey: true }, 'KeyQ'), { key: 'a', mod: true }, true)).toBe(true)
+    expect(matchesChord(key('a', { metaKey: true }, 'KeyQ'), { key: 'q', mod: true }, true)).toBe(false)
+    expect(matchesChord(key('j', { metaKey: true }, 'KeyC'), { key: 'c', mod: true }, true)).toBe(false)
+  })
+
+  it('keeps named keys and characters with no Latin key as they are', () => {
+    expect(pressedKey({ key: 'Escape', code: 'Escape' })).toBe('escape')
+    expect(pressedKey({ key: 'ß', code: 'IntlBackslash' })).toBe('ß')
+    expect(pressedKey({ key: 'Я', code: 'KeyZ' })).toBe('z')
+  })
+
   it('passes over an event with no key, as autofill dispatches', () => {
     const autofill = { code: '', metaKey: true, ctrlKey: false, altKey: false, shiftKey: false } as KeyboardEvent
     expect(matchesChord(autofill, { key: 'k', mod: true }, true)).toBe(false)

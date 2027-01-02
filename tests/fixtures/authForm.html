@@ -58,7 +58,7 @@
         if (url.includes('/api/oidc-config')) return Promise.resolve(jsonResponse(loginConfig, 200))
         if (url.includes('/api/auth/sign-up/email'))
           return Promise.resolve(jsonResponse(signUpResponse.body, signUpResponse.status))
-        if (url.includes('/api/auth/sign-in/oauth2')) {
+        if (url.includes('/api/auth/sign-in/social')) {
           window.oauthStarts.push(JSON.parse(init.body))
           return Promise.resolve(
             jsonResponse({ url: location.pathname + location.search + '#idp', redirect: true }, 200),

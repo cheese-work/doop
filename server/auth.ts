@@ -1,8 +1,11 @@
 import { env } from './env.ts'
 import { betterAuth } from 'better-auth'
-import { APIError } from 'better-auth/api'
+import { APIError, getIP } from 'better-auth/api'
+import { fromNodeHeaders } from 'better-auth/node'
+import type { IncomingHttpHeaders } from 'node:http'
+import type { GithubProfile } from 'better-auth/social-providers'
 import { eq, inArray, or, isNull, ne, and, sql } from 'drizzle-orm'
-import { admin, mcp, genericOAuth, oneTimeToken } from 'better-auth/plugins'
+import { admin, genericOAuth, oneTimeToken } from 'better-auth/plugins'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { db } from './db/index.ts'
 import * as authSchema from './db/auth-schema.ts'
@@ -12,9 +15,7 @@ import { mailerConfigured, sendMail } from './mailer.ts'
 import { acceptInvites, joinDefaultWorkspace } from './workspaces.ts'
 import { getInstanceSettings } from './instanceSettings.ts'
 import { purgeUserData } from './accountDeletion.ts'
-import { MCP_REFRESH_TOKEN_TTL_S } from './mcpTokens.ts'
-import { mcpConsentGuard, mcpSignInRedirect } from './mcpConsent.ts'
-import { SIGN_IN_PATH } from '../shared/signInPath.ts'
+import { mcpOAuthPlugins, ssoRedirectUri } from './mcpOAuth.ts'
 import { createHash } from 'node:crypto'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 import {
@@ -449,11 +450,11 @@ async function linkVerifiedProviderEmail(profile: {
  * user row's creation — rather than on the email/password endpoint alone,
  * so an OAuth provider (Google, SSO) can't walk around the allowlist with
  * an address it would have rejected typed in. The email endpoint returns
- * the thrown error as a plain 400; the OAuth callbacks (social and
- * genericOAuth alike, as of better-auth 1.6.26) catch it and redirect back
- * to /auth with the MESSAGE as the ?error= code, spaces turned into
- * underscores — see SIGNUP_RESTRICTED_PREFIX in AuthPage.tsx, which undoes
- * that. Keep the message's first words stable.
+ * the thrown error as a plain 400; the OAuth callback (one for social and
+ * generic providers alike, as of better-auth 1.7.29) redirects back to /auth
+ * with ?error=<code>&error_description=<message>, and only for an error that
+ * carries a code: one without is answered as a bare 400 in the middle of the
+ * provider round trip. AuthPage.tsx shows the description.
  */
 function assertSignupDomainAllowed(email: string): void {
   if (!SIGNUP_EMAIL_DOMAINS.length) return
@@ -461,6 +462,7 @@ function assertSignupDomainAllowed(email: string): void {
   const domain = lowered.slice(lowered.lastIndexOf('@') + 1)
   if (SIGNUP_EMAIL_DOMAINS.includes(domain)) return
   throw new APIError('BAD_REQUEST', {
+    code: 'SIGNUP_RESTRICTED',
     message: `Sign up is restricted to ${SIGNUP_EMAIL_DOMAINS.map((d) => `@${d}`).join(', ')} email addresses.`,
   })
 }
@@ -468,7 +470,7 @@ function assertSignupDomainAllowed(email: string): void {
 /* Which request header holds the client IP, for Better Auth's per-client rate limits.
    Unset, it reads only a single-hop X-Forwarded-For; behind a proxy that adds hops
    (Fly, Cloudflare, Railway) it finds no IP and every visitor shares one bucket.
-   Lowercased: getIp also takes a plain headers object, whose lookup is case-sensitive. */
+   Lowercased: getIP also takes a plain headers object, whose lookup is case-sensitive. */
 export function loadIpAddressConfig() {
   const ipAddressHeaders = env.AUTH_IP_HEADERS.map((h) => h.toLowerCase())
   const trustedProxies = env.AUTH_TRUSTED_PROXIES
@@ -544,9 +546,12 @@ function buildAuth() {
             if (!token.accessToken) return null
             const identity = await fetchGithubIdentity(token.accessToken)
             if (!identity) return null
-            const { profile, ...user } = identity
+            const { profile, id, ...user } = identity
             await linkVerifiedProviderEmail({ email: user.email, email_verified: user.emailVerified })
-            return { user, data: profile }
+            /* better-auth 1.7 keys the account by the raw profile's `id` (as a string, the
+               account id every earlier sign-in stored), no longer by an id on `user`; the rest
+               is GitHub's `/user` answer as it came */
+            return { user, data: { ...profile, id } as unknown as GithubProfile }
           },
         },
       }),
@@ -604,7 +609,7 @@ function buildAuth() {
         if (mayPromote({ email: user.email, emailVerified: true })) await promote(user.id, user.email)
         /* a verified address is the moment a workspace invite may be honoured */
         await acceptInvites(user.id, user.email)
-        joinDefaultWorkspace(user.id, defaultWorkspaceId())
+        await joinDefaultWorkspace(user.id, defaultWorkspaceId())
       },
       sendVerificationEmail: async ({ user, url, token }) => {
         /* the new address's link of an email change, where `user` already
@@ -648,8 +653,11 @@ function buildAuth() {
           },
           after: async (user) => {
             const first = (user.name || 'Your').split(/\s+/)[0]
-            const canvas = store.createCanvas(`${first}'s first canvas`, user.id)
-            demo.markPending(canvas.id)
+            /* the rest of sign-up goes on when its row could not be stored: they start with none */
+            const canvas = await store
+              .createStoredCanvas(`${first}'s first canvas`, user.id)
+              .catch((error: unknown) => console.error(`[auth] no first canvas for ${user.id}`, error))
+            if (canvas) demo.markPending(canvas.id)
             /* the other half of the ADMIN_EMAILS reconcile: syncAdmins covers
                people who already existed at boot, this covers signups after.
                With SMTP on, a fresh signup is never verified yet, so the
@@ -665,24 +673,28 @@ function buildAuth() {
             /* the default workspace is a membership like an invite, so it
                waits for a proven address the same way; a provider sign-up
                (SSO, Google) arrives verified and joins at once */
-            if (!mailerConfigured || user.emailVerified) joinDefaultWorkspace(user.id, defaultWorkspaceId())
+            if (!mailerConfigured || user.emailVerified) await joinDefaultWorkspace(user.id, defaultWorkspaceId())
           },
         },
       },
     },
     /* OAuth provider for MCP clients: agents connect to /mcp with a bearer
-       token their human approved in the browser. The SPA login gate lives
-       at every path, so "/" works as the login page. */
+       token their human approved in the browser (server/mcpOAuth.ts). */
     /* admin: role/ban/impersonate. 15 minutes rather than the default hour —
        an expired impersonation session doesn't revert to the admin, it signs
        them out entirely, so the window should be short and re-entered. */
     /* genericOAuth: SSO against an external OIDC provider, absent unless
-       loadOidcConfig() finds a full config. As of better-auth 1.6.26,
-       discoveryUrl resolves the authorize/token endpoints at sign-in time
-       rather than at plugin registration, so an unreachable issuer tends to
-       surface there rather than at boot — an implementation detail of this
-       version, not a documented contract, so don't rely on it.
+       loadOidcConfig() finds a full config. As of better-auth 1.7.29,
+       discoveryUrl is fetched when the auth context is first built (the
+       first auth request, not boot) and again at sign-in if that failed, so
+       an unreachable issuer surfaces at sign-in rather than at boot — an
+       implementation detail of this version, not a documented contract, so
+       don't rely on it.
        pkce: true because some IdPs reject a non-PKCE authorization code flow.
+       redirectURI: better-auth 1.7 made a generic provider a social provider,
+       whose callback is /api/auth/callback/oidc; identity providers have the
+       1.6 one registered (/api/auth/oauth2/callback/oidc), so that is still
+       the one sent, and server/mcpOAuth.ts routes what comes back to it.
        Account linking (see linkVerifiedProviderEmail above): better-auth's own
        default linking gate requires BOTH the IdP's email_verified claim AND
        the local user row already being emailVerified — the second half is
@@ -691,20 +703,7 @@ function buildAuth() {
        so the gate's own default (matching, IdP-verified email) is what
        actually decides linking, as intended. */
     plugins: [
-      /* ahead of mcp(): its authorize issues a code without the consent page
-         unless the client asks for it (see server/mcpConsent.ts) */
-      mcpConsentGuard(),
-      mcp({
-        loginPage: SIGN_IN_PATH,
-        oidcConfig: {
-          loginPage: SIGN_IN_PATH,
-          consentPage: '/oauth/consent',
-          refreshTokenExpiresIn: MCP_REFRESH_TOKEN_TTL_S,
-        },
-      }),
-      /* after mcp(): turns the redirect its sign-in hook sends into one the
-         email form's fetch can follow (see server/mcpConsent.ts) */
-      mcpSignInRedirect(),
+      ...mcpOAuthPlugins(),
       /* password, domain and signed-in checks around changing the sign-in email */
       emailChangeGuard({ allowedDomains: SIGNUP_EMAIL_DOMAINS }),
       admin({ impersonationSessionDuration: 15 * 60 }),
@@ -725,6 +724,12 @@ function buildAuth() {
                   discoveryUrl: `${oidc.issuer.replace(/\/$/, '')}/.well-known/openid-configuration`,
                   scopes: oidc.scopes,
                   pkce: true,
+                  redirectURI: ssoRedirectUri('oidc'),
+                  /* the account a sign-in belongs to, as 1.6 named it: the profile's `id`
+                     (the ID token's `sub`), else its `sub`. 1.7's own choice depends on what
+                     the discovery document lists, and an account stored under one name must
+                     not be looked up under another. */
+                  accountSubject: ({ profile }) => String(profile.id ?? profile.sub ?? ''),
                   mapProfileToUser: linkVerifiedProviderEmail,
                 },
               ],
@@ -740,6 +745,14 @@ export let auth: ReturnType<typeof buildAuth>
 /** Must run after initDb() — the drizzle adapter captures the live db. */
 export function initAuth() {
   auth = buildAuth()
+}
+
+/** The client's address as Better Auth's own rate limits read it (`AUTH_IP_HEADERS`,
+ *  `AUTH_TRUSTED_PROXIES`), or null when no trustworthy one resolves. Never `req.ip`: behind
+ *  Railway's edge that is the edge's address, shared by everyone, so a per-address limit keyed
+ *  on it would let a few strangers lock everybody out. */
+export function clientAddress(req: { headers: IncomingHttpHeaders }): string | null {
+  return getIP(fromNodeHeaders(req.headers), auth.options)
 }
 
 /* userId -> display name, cached briefly: looked up on every authed MCP

@@ -20,6 +20,8 @@ const link = 'https://www.figma.com/design/NeutralFixture/Demo'
 const api = 'https://api.figma.com/v1/'
 const owner = 'figma-owner'
 const collaborator = 'figma-collaborator'
+const outsider = 'figma-outsider'
+const takeImportSlot = vi.fn((userId: string) => userId !== outsider)
 const sample = {
   document: {
     id: '0:0',
@@ -55,12 +57,16 @@ beforeAll(async () => {
   app.use(
     '/api/canvases/:id/figma',
     figmaExtension.canvasRouter!({
-      requireCanvas: (req, res, id, need) => {
-        if (id === canvas.id && need === 'edit' && req.user?.id !== 'read-only') return canvas
-        res.sendStatus(403)
+      requireCanvas: async (req, res, id, need) => {
+        await Promise.resolve()
+        if (id === canvas.id && need === 'edit' && (req.user?.id === owner || req.user?.id === collaborator)) {
+          return canvas
+        }
+        // If the handler replies before access resolves, keep that response for the test assertion.
+        if (!res.headersSent) res.sendStatus(403)
         return null
       },
-      takeImportSlot: () => true,
+      takeImportSlot,
       undoRequest: () => {},
     }),
   )
@@ -75,6 +81,7 @@ beforeAll(async () => {
 
 afterEach(async () => {
   vi.unstubAllGlobals()
+  takeImportSlot.mockClear()
   await db.execute(sql`DELETE FROM integrations WHERE provider = 'figma'`)
 })
 
@@ -111,6 +118,13 @@ async function connect() {
 }
 
 describe('Figma connection and frame browser', () => {
+  it('denies an outsider access to the owner’s Figma route before taking an import slot', async () => {
+    const fetchMock = provider()
+    expect((await list(outsider)).status).toBe(403)
+    expect(takeImportSlot).not.toHaveBeenCalled()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it('requires an owned connection and canvas edit rights before contacting Figma', async () => {
     const fetchMock = provider()
     expect((await list()).status).toBe(409)

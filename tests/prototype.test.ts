@@ -14,6 +14,7 @@ import {
 } from '../shared/prototype'
 import {
   historyStep,
+  sideButtonMove,
   overlayPlacement,
   protoHistoryState,
   readProtoHistory,
@@ -385,6 +386,24 @@ describe('player helpers', () => {
     expect(historyStep(stack.slice(0, 2), { frameId: 'a', depth: 2 })).toBe('jump')
     expect(historyStep(stack.slice(0, 1), { frameId: 'b', depth: 1 })).toBe('jump')
     expect(historyStep(stack, { frameId: 'a', depth: 0 })).toBe('jump')
+  })
+
+  it("gives a mouse's side buttons to the prototype, and to the history only where it is the prototype's", () => {
+    const presenting = { depth: 0, overlay: false, history: false, shell: false }
+    expect(sideButtonMove('back', presenting)).toBe('back')
+    expect(sideButtonMove('forward', presenting)).toBe('none')
+    expect(sideButtonMove('back', { ...presenting, shell: true })).toBe('back')
+
+    const page = { depth: 2, overlay: false, history: true, shell: false }
+    expect(sideButtonMove('forward', page)).toBe('history-forward')
+    expect(sideButtonMove('back', page)).toBe('history-back')
+    /* an overlay is no history entry */
+    expect(sideButtonMove('back', { ...page, overlay: true })).toBe('back')
+    /* Restart leaves one screen on the stack at its depth: the entries behind it are still there */
+    expect(sideButtonMove('back', { ...page, shell: true })).toBe('history-back')
+    /* the first screen: a browser leaves, the desktop app would switch tabs */
+    expect(sideButtonMove('back', { ...page, depth: 0 })).toBe('history-back')
+    expect(sideButtonMove('back', { ...page, depth: 0, shell: true })).toBe('none')
   })
 
   it('reads back only the history entries the player wrote', () => {

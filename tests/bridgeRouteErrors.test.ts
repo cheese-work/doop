@@ -22,7 +22,7 @@ beforeAll(async () => {
     next()
   })
   app.use(
-    bridgeRouter((_req, res, id) => {
+    bridgeRouter(async (_req, res, id) => {
       if (id === CANVAS.id) return CANVAS as never
       res.status(404).json({ error: 'not found' })
       return null

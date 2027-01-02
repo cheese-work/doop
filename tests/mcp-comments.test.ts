@@ -6,6 +6,9 @@ import { buildMcpServer } from '../server/mcp.ts'
 import { store } from '../server/store.ts'
 import type { Canvas, ElementComment, Frame } from '../shared/types.ts'
 
+/* access reads from the server's memory: there is no database here */
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
+
 const OWNER_ID = 'owner-1'
 
 const CANVAS: Canvas = {
@@ -98,7 +101,7 @@ function stubStore(canvases: Canvas[], frames: Frame[]) {
   vi.spyOn(store, 'getFrame').mockImplementation((id: string) => frames.find((f) => f.id === id))
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.restoreAllMocks()
   stubStore([CANVAS], [FRAME_A, FRAME_B])
 })
@@ -169,7 +172,7 @@ describe('get_comments MCP tool', () => {
       },
     })
     const plain = comment({ id: 'a4', at: 4 })
-    vi.spyOn(actions, 'getComments').mockReturnValue([plain, arrow, rect, layer])
+    vi.spyOn(actions, 'comments').mockResolvedValue([plain, arrow, rect, layer])
     const { client, close } = await connect()
     try {
       const { parsed } = await callComments(client, { canvas_id: CANVAS.id })
@@ -199,7 +202,7 @@ describe('get_comments MCP tool', () => {
       claimedAt: 3,
     })
     const stored = [reply, root]
-    const spy = vi.spyOn(actions, 'getComments').mockReturnValue(stored)
+    const spy = vi.spyOn(actions, 'comments').mockResolvedValue(stored)
     const { client, close } = await connect()
     try {
       const { parsed, isError } = await callComments(client, { canvas_id: CANVAS.id })
@@ -217,7 +220,7 @@ describe('get_comments MCP tool', () => {
       comment({ id: 'm3', frameId: FRAME_B.id, at: 3, text: 'on pricing' }),
       comment({ id: 'm1', frameId: FRAME_A.id, at: 1, text: 'on hero' }),
     ]
-    vi.spyOn(actions, 'getComments').mockReturnValue(stored)
+    vi.spyOn(actions, 'comments').mockResolvedValue(stored)
     const { client, close } = await connect()
     try {
       const { parsed } = await callComments(client, { canvas_id: CANVAS.id, frame_id: FRAME_B.id })
@@ -238,7 +241,7 @@ describe('get_comments MCP tool', () => {
       snippet: '',
     })
     const onFrame = comment({ id: 'm1', at: 1 })
-    vi.spyOn(actions, 'getComments').mockReturnValue([onCanvas, onFrame])
+    vi.spyOn(actions, 'comments').mockResolvedValue([onCanvas, onFrame])
     const { client, close } = await connect()
     try {
       const all = await callComments(client, { canvas_id: CANVAS.id })
@@ -255,7 +258,7 @@ describe('get_comments MCP tool', () => {
   it('includes resolved comments by default and excludes them with include_resolved false', async () => {
     const resolved = comment({ id: 'm2', at: 2, text: 'fixed', resolvedAt: 5, resolvedBy: 'alice' })
     const open = comment({ id: 'm1', at: 1, text: 'open' })
-    vi.spyOn(actions, 'getComments').mockReturnValue([resolved, open])
+    vi.spyOn(actions, 'comments').mockResolvedValue([resolved, open])
     const { client, close } = await connect()
     try {
       const withDefault = await callComments(client, { canvas_id: CANVAS.id })
@@ -268,7 +271,7 @@ describe('get_comments MCP tool', () => {
   })
 
   it('returns an empty array when there are no comments', async () => {
-    vi.spyOn(actions, 'getComments').mockReturnValue([])
+    vi.spyOn(actions, 'comments').mockResolvedValue([])
     const { client, close } = await connect()
     try {
       const { parsed, isError } = await callComments(client, { canvas_id: CANVAS.id })
@@ -280,7 +283,7 @@ describe('get_comments MCP tool', () => {
   })
 
   it('rejects unknown and unauthorized canvases with the existing noCanvas error', async () => {
-    vi.spyOn(actions, 'getComments')
+    vi.spyOn(actions, 'comments')
     const { client, close } = await connect()
     try {
       const unknown = await callComments(client, { canvas_id: 'missing' })
@@ -298,7 +301,7 @@ describe('get_comments MCP tool', () => {
 
   it('allows owner, invited member, and link-edit access', async () => {
     const stored = [comment({ id: 'm1', text: 'hi' })]
-    vi.spyOn(actions, 'getComments').mockReturnValue(stored)
+    vi.spyOn(actions, 'comments').mockResolvedValue(stored)
     for (const canvas of [
       { ...CANVAS, ownerId: OWNER_ID },
       { ...CANVAS, ownerId: 'someone-else', memberIds: [OWNER_ID] },
@@ -317,7 +320,7 @@ describe('get_comments MCP tool', () => {
   })
 
   it('rejects a frame from another canvas and unknown frames with the existing noFrame error', async () => {
-    vi.spyOn(actions, 'getComments')
+    vi.spyOn(actions, 'comments')
     const otherCanvas: Canvas = { ...CANVAS, id: 'c2', ownerId: OWNER_ID }
     const foreign: Frame = { ...FRAME_A, id: 'fx', canvasId: 'c2' }
     stubStore([CANVAS, otherCanvas], [FRAME_A, foreign])
@@ -336,7 +339,7 @@ describe('get_comments MCP tool', () => {
 
   it('does not claim or resolve anything while reading', async () => {
     const stored = [comment({ id: 'm1', forAgent: true, targetAgent: 'Doop', text: '@Doop bigger' })]
-    vi.spyOn(actions, 'getComments').mockReturnValue(stored)
+    vi.spyOn(actions, 'comments').mockResolvedValue(stored)
     const takeFeedback = vi.spyOn(actions, 'takeFeedbackFor')
     const takeComments = vi.spyOn(actions, 'takeAgentCommentsFor')
     const resolve = vi.spyOn(actions, 'resolveComment')
@@ -356,7 +359,7 @@ describe('get_comments MCP tool', () => {
   })
 
   it('heartbeats for agent_name without delivering feedback', async () => {
-    vi.spyOn(actions, 'getComments').mockReturnValue([])
+    vi.spyOn(actions, 'comments').mockResolvedValue([])
     const heartbeat = vi.spyOn(actions, 'heartbeatAgent').mockImplementation(() => {})
     const takeFeedback = vi.spyOn(actions, 'takeFeedbackFor')
     const { client, close } = await connect()

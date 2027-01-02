@@ -8,7 +8,7 @@ import type { DesktopSignInProvider, ProviderRedirects } from '../lib/desktopAut
 import { safeRelativeTarget } from '../lib/safeTarget'
 import { CODEX_SETUP_PATH } from '../lib/codexConnection'
 import { EDITOR_CONNECT_PATH } from '../../shared/editorConnect'
-import { CLI_CONNECT_PATH } from '../../shared/cliConnect'
+import { CLI_CONNECT_PATH, CLI_DEVICE_PATH } from '../../shared/cliConnect'
 import { signupLanding } from '../../shared/firstCanvas'
 import { isDesktopShell } from '../lib/shell'
 import { posthog } from '../lib/posthog'
@@ -22,7 +22,7 @@ import { Callout } from '../components/ui/callout'
 import { useT, type PlainMessageKey, type Translate } from '../lib/i18n'
 import { emailChangeAwaitsSignIn, landingMessage, readEmailChangeLanding } from '../lib/emailChange'
 import type { LoginPolicy } from '../../shared/instanceSettings'
-import { SIGN_IN_PATH, withoutSignInError } from '../../shared/signInPath'
+import { authorizeResumePath, SIGN_IN_PATH, withoutSignInError } from '../../shared/signInPath'
 
 /* If login interrupted an MCP OAuth authorize redirect, send the browser
    back into the flow so the agent connection completes. */
@@ -53,13 +53,14 @@ function interruptedTarget(): string | null {
     location.pathname === '/oauth/consent' ||
     location.pathname === CODEX_SETUP_PATH ||
     location.pathname === EDITOR_CONNECT_PATH ||
-    location.pathname === CLI_CONNECT_PATH
+    location.pathname === CLI_CONNECT_PATH ||
+    location.pathname === CLI_DEVICE_PATH
   )
     return location.pathname + location.search
   const params = new URLSearchParams(location.search)
   const target = safeRelativeTarget(params.get('redirect_to') || params.get('redirect_uri'))
   if (target) return target
-  if (params.has('client_id') && params.has('response_type')) return `/api/auth/mcp/authorize${location.search}`
+  if (params.has('client_id') && params.has('response_type')) return authorizeResumePath(location.search)
   return null
 }
 
@@ -87,7 +88,7 @@ const TITLES: Record<AuthMode, PlainMessageKey> = {
   reset: 'auth.titleReset',
 }
 
-/** The redirect knobs shared by better-auth's social and oauth2 sign-ins. */
+/** The redirect knobs of better-auth's provider sign-ins. */
 interface ProviderStart extends ProviderRedirects {
   errorCallbackURL: string
 }
@@ -130,12 +131,10 @@ const SSO_ERROR_MESSAGES: Record<string, PlainMessageKey> = {
    come back) redirects here with ?error=<code> rather than throwing where
    ssoSignIn's own res.error check could see it — that check only ever
    catches failures of the *initiating* request (e.g. unknown providerId). */
-/* better-auth's OAuth callbacks relay an error thrown by our own user-create
+/* better-auth's OAuth callback relays an error thrown by our own user-create
    hook (SIGNUP_EMAIL_DOMAINS, see assertSignupDomainAllowed in
-   server/auth.ts) as the ?error= code itself, message with its spaces
-   turned into underscores. Neither the message's words nor an email domain
-   contain underscores, so flipping them back restores it verbatim. */
-const SIGNUP_RESTRICTED_PREFIX = 'Sign_up_is_restricted'
+   server/auth.ts) as ?error=<its code>&error_description=<its message>, and
+   the message is what is shown. */
 
 /** What to show for a provider failure: the server's own words when it sent
  *  any (`text`), else the message key for the code (`key`). */
@@ -147,7 +146,6 @@ function ssoErrorFromUrl(): SsoError | null {
   /* an email-change link's error is its own, and stays for Settings to show
      after sign-in (emailChangeLine) */
   if (!code || readEmailChangeLanding(location.search)) return null
-  if (code.startsWith(SIGNUP_RESTRICTED_PREFIX)) return { text: code.replaceAll('_', ' ') }
   const description = params.get('error_description')
   if (description) return { text: description }
   return { key: (Object.hasOwn(SSO_ERROR_MESSAGES, code) && SSO_ERROR_MESSAGES[code]) || 'auth.ssoFailed' }
@@ -301,6 +299,7 @@ export function AuthPage({
   const [redirecting, setRedirecting] = useState(false)
   useEffect(() => {
     if (!autoRedirect || redirecting) return
+    // oxlint-disable-next-line react/set-state-in-effect -- marks the round trip to the provider, an external system, as started
     setRedirecting(true)
     void ssoSignIn()
     // oxlint-disable-next-line react/exhaustive-deps -- the start is a one-off per page load, not a reaction to ssoSignIn changing
@@ -345,10 +344,10 @@ export function AuthPage({
   }
 
   function ssoSignIn() {
-    return providerSignIn('oidc', (opts) => authClient.signIn.oauth2({ providerId: 'oidc', ...opts }))
+    return socialSignIn('oidc')
   }
 
-  function socialSignIn(provider: 'google' | 'microsoft' | 'github' | 'apple') {
+  function socialSignIn(provider: DesktopSignInProvider) {
     return providerSignIn(provider, (opts) => authClient.signIn.social({ provider, ...opts }))
   }
 

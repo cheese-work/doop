@@ -6,6 +6,8 @@ import { buildMcpServer } from '../server/mcp.ts'
 import { store } from '../server/store.ts'
 import type { Frame } from '../shared/types.ts'
 
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
+
 vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
   inheritedAuthors: () => [],

@@ -10,6 +10,8 @@ describe('agentLaunchKind', () => {
     expect(agentLaunchKind('ChatGPT')).toBe('chatgpt')
     expect(agentLaunchKind('Cursor')).toBe('cursor')
     expect(agentLaunchKind('Codex')).toBe('codex')
+    expect(agentLaunchKind('Mistral Vibe')).toBe('vibe')
+    expect(agentLaunchKind('vibe')).toBe('vibe')
     expect(agentLaunchKind('opencode')).toBe('other')
     expect(agentLaunchKind(undefined)).toBe('other')
   })
@@ -34,6 +36,11 @@ describe('agentLaunch', () => {
       command: `codex 'Build Ana'\\''s cards & go'`,
     })
     expect(agentLaunch('Claude Code (doop)', prompt).command).toBe(`claude 'Build Ana'\\''s cards & go'`)
+    expect(agentLaunch('Mistral Vibe', prompt)).toEqual({
+      kind: 'vibe',
+      label: 'Mistral Vibe',
+      command: `vibe 'Build Ana'\\''s cards & go'`,
+    })
   })
 
   it('leaves an agent it cannot open to copying the prompt', () => {

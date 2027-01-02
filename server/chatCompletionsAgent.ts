@@ -22,7 +22,8 @@ import type { CustomTokenParam } from '../shared/customProvider.ts'
  *  - Google Gemini (a user's AI Studio key), through Google's own
  *    OpenAI-compatibility endpoint;
  *  - DeepSeek and Kimi (Moonshot), whose own APIs speak Chat Completions,
- *    and Kimi Code, a Kimi membership's coding quota.
+ *    and Kimi Code, a Kimi membership's coding quota;
+ *  - Mistral (La Plateforme), whose API is Chat Completions as well.
  *
  * The built-in providers' URLs are fixed constants: a configurable base URL
  * would be a server-side fetch target, i.e. an SSRF into whatever network
@@ -56,6 +57,7 @@ const GEMINI_OPENAI_URL = env.GEMINI_OPENAI_CHAT_URL
 const DEEPSEEK_URL = env.DEEPSEEK_CHAT_URL
 const KIMI_URL = env.KIMI_CHAT_URL
 const KIMI_CODE_URL = env.KIMI_CODE_CHAT_URL
+const MISTRAL_URL = env.MISTRAL_CHAT_URL
 
 export const IMAGE_OMITTED_NOTE = '[image omitted — the selected model cannot view images]'
 
@@ -73,6 +75,11 @@ export interface ChatCompletionsConfig {
   vision: boolean
   /** true = send earlier turns' reasoning back as `reasoning_content` */
   echoReasoning?: boolean
+  /** Mistral replays native content chunks, including signed thinking. */
+  nativeContent?: boolean
+  /** sent as `reasoning_effort` when set — Mistral's wire values map straight
+   *  over from Doop's effort ids (low/medium/high/xhigh, plus none/max) */
+  reasoningEffort?: string
   /** the field the output budget goes in; `max_tokens` when unset */
   tokenParam?: CustomTokenParam
   /** the transport for the request; the global fetch when unset */
@@ -135,6 +142,44 @@ export function kimiCodeConfig(apiKey: string, model: string, vision: boolean): 
   }
 }
 
+export function mistralConfig(apiKey: string, model: string, vision: boolean): ChatCompletionsConfig {
+  return {
+    url: MISTRAL_URL,
+    headers: { Authorization: `Bearer ${apiKey}` },
+    model,
+    label: 'Mistral',
+    vision,
+    nativeContent: true,
+  }
+}
+
+/** A Le Chat subscription: the OIDC id token is the bearer the chat endpoint
+ *  authenticates, and the caller's organization/workspace ride in the
+ *  x-external-* headers. Model ids are the plain ones the Mistral Vibe CLI
+ *  sends (e.g. mistral-large-4-0). */
+export function lechatConfig(
+  idToken: string,
+  organizationId: string,
+  workspaceId: string,
+  model: string,
+  vision: boolean,
+  effort?: string,
+): ChatCompletionsConfig {
+  return {
+    url: MISTRAL_URL,
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+      'x-external-organization-id': organizationId,
+      'x-external-workspace-id': workspaceId,
+    },
+    model,
+    label: 'Le Chat',
+    vision,
+    nativeContent: true,
+    ...(effort ? { reasoningEffort: effort } : {}),
+  }
+}
+
 /* ---------------------------------------------------------------- */
 /* Anthropic messages -> Chat Completions messages                  */
 /* ---------------------------------------------------------------- */
@@ -143,7 +188,12 @@ type ChatPart = { type: 'text'; text: string } | { type: 'image_url'; image_url:
 
 type ChatMessage =
   | { role: 'system' | 'user'; content: string | ChatPart[] }
-  | { role: 'assistant'; content: string | null; tool_calls?: ChatToolCall[]; reasoning_content?: string }
+  | {
+      role: 'assistant'
+      content: string | CompletionContentPart[] | null
+      tool_calls?: ChatToolCall[]
+      reasoning_content?: string
+    }
   | { role: 'tool'; tool_call_id: string; content: string }
 
 interface ChatToolCall {
@@ -157,12 +207,14 @@ interface ChatToolCall {
 /** a `tool_use` block as this transport keeps it: the call's `extra_content`
  *  stays with it for the next request. Never reaches the Messages API. */
 type ChatToolUseBlock = Anthropic.ToolUseBlockParam & { extra_content?: unknown }
+type MistralBlock = TurnBlock & { mistralContent?: CompletionContentPart[] }
 
 function toMessages(
   system: string,
   messages: Anthropic.MessageParam[],
   vision: boolean,
   echoReasoning = false,
+  nativeContent = false,
 ): ChatMessage[] {
   const out: ChatMessage[] = [{ role: 'system', content: system }]
   for (const message of messages) {
@@ -193,7 +245,11 @@ function toMessages(
       }
       out.push({
         role: 'assistant',
-        content: texts.length > 0 ? texts.join('\n') : null,
+        content:
+          (nativeContent
+            ? (message.content.find((block) => (block as MistralBlock).mistralContent) as MistralBlock | undefined)
+                ?.mistralContent
+            : undefined) ?? (texts.length > 0 ? texts.join('\n') : null),
         ...(calls.length > 0 ? { tool_calls: calls } : {}),
         ...(echoReasoning && thoughts.length > 0 ? { reasoning_content: thoughts.join('\n') } : {}),
       })
@@ -260,13 +316,22 @@ function toTools(tools: Anthropic.Tool[]): unknown[] {
 /* Chat Completions output -> Anthropic blocks                      */
 /* ---------------------------------------------------------------- */
 
+interface CompletionContentPart {
+  type?: string
+  text?: string
+  thinking?: string | { type?: string; text?: string; [key: string]: unknown }[]
+  [key: string]: unknown
+}
+
 interface CompletionBody {
   /* OpenRouter reports some failures as an error object on a 200 */
   error?: { message?: string } | null
   choices?: {
     finish_reason?: string
     message?: {
-      content?: string | null
+      /* a plain string when the model does not reason; an array of parts —
+         text and thinking — when it does (Mistral's Large 4 does) */
+      content?: string | CompletionContentPart[] | null
       reasoning_content?: string | null
       refusal?: string | null
       tool_calls?: { id?: string; function?: { name?: string; arguments?: string }; extra_content?: unknown }[]
@@ -274,7 +339,7 @@ interface CompletionBody {
   }[]
 }
 
-function fromCompletion(body: CompletionBody, label: string): TurnResult {
+function fromCompletion(body: CompletionBody, label: string, nativeContent = false): TurnResult {
   if (body.error?.message) {
     throw isModelUnavailable(body.error.message)
       ? new ModelUnavailableError(`${label}: ${body.error.message}`)
@@ -288,7 +353,24 @@ function fromCompletion(body: CompletionBody, label: string): TurnResult {
   if (choice.message.reasoning_content) {
     content.push({ type: 'thinking', thinking: choice.message.reasoning_content, signature: '' })
   }
-  if (choice.message.content) content.push({ type: 'text', text: choice.message.content })
+  /* content is a string, or an array of parts when the model reasons — an
+     array read as a string is what turns a reply into "[object Object]" */
+  const raw = choice.message.content
+  const parts: CompletionContentPart[] =
+    typeof raw === 'string' ? (raw ? [{ type: 'text', text: raw }] : []) : (raw ?? [])
+  for (const part of parts) {
+    if (part.type === 'thinking' || part.type === 'reasoning') {
+      const thought = Array.isArray(part.thinking)
+        ? part.thinking
+            .filter((chunk) => chunk.type === 'text' && typeof chunk.text === 'string')
+            .map((chunk) => chunk.text)
+            .join('\n')
+        : (part.thinking ?? part.text)
+      if (thought) content.push({ type: 'thinking', thinking: thought, signature: '' })
+    } else if (part.text) {
+      content.push({ type: 'text', text: part.text })
+    }
+  }
   const refused = Boolean(choice.message.refusal)
   let toolCalls = 0
   for (const call of choice.message.tool_calls ?? []) {
@@ -316,6 +398,11 @@ function fromCompletion(body: CompletionBody, label: string): TurnResult {
      visible failure instead */
   if (!content.some((block) => block.type !== 'thinking') && !refused)
     throw new Error(`${label} returned an empty response`)
+  /* Keep the exact native assistant content, including non-text references
+     and opaque thinking signatures, for Mistral's next turn. */
+  if (nativeContent && Array.isArray(raw) && content[0]) {
+    ;(content[0] as MistralBlock).mistralContent = raw
+  }
   return { content, stop_reason: stop }
 }
 
@@ -330,15 +417,16 @@ export async function runChatCompletionsTurn(config: ChatCompletionsConfig, req:
     headers: { ...config.headers, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       model: config.model,
-      messages: toMessages(req.system, req.messages, config.vision, config.echoReasoning),
+      messages: toMessages(req.system, req.messages, config.vision, config.echoReasoning, config.nativeContent),
       tools: toTools(req.tools),
       tool_choice: 'auto',
       [config.tokenParam ?? 'max_tokens']: req.maxTokens,
+      ...(config.reasoningEffort ? { reasoning_effort: config.reasoningEffort } : {}),
     }),
     ...(req.signal ? { signal: req.signal } : {}),
   })
   if (!res.ok) throw await responseError(res, config.label)
-  return fromCompletion((await res.json()) as CompletionBody, config.label)
+  return fromCompletion((await res.json()) as CompletionBody, config.label, config.nativeContent)
 }
 
 /* exported for tests */

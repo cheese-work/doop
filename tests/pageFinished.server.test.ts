@@ -1,3 +1,4 @@
+import { activityOf as savedActivity, saveActivity } from './support/activityLog.ts'
 import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -22,12 +23,15 @@ const fake = vi.hoisted(() => ({
   beforeSave: null as null | (() => Promise<void>),
 }))
 
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/db/persist.ts', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>()
   const noop = () => {}
   return {
     ...Object.fromEntries(Object.keys(actual).map((key) => [key, noop])),
     inheritedAuthors: () => [],
+    readTasks: async () => ({ tasks: [], feedback: [] }),
+    saveActivity: (...args: Parameters<typeof saveActivity>) => saveActivity(...args),
     saveFrameNow: async () => {},
     listFrameVersions: async () => [],
     getFrameVersion: async () => undefined,
@@ -113,7 +117,7 @@ function seed(): Canvas {
 
 const pageIds = (canvasId = 'c1') => store.getCanvas(canvasId)!.pages!.map((p) => p.id)
 const pageOf = (id: string, canvasId = 'c1') => store.getCanvas(canvasId)!.pages!.find((p) => p.id === id)!
-const activityOf = (canvasId = 'c1') => actions.getActivity(canvasId).map((a) => a.message)
+const activityOf = (canvasId = 'c1') => savedActivity(canvasId).map((a) => a.message)
 const pagesMessages = () => broadcasts.filter((b) => b.type === 'canvas:pages')
 
 /** everything a refused call must leave alone */
@@ -122,7 +126,7 @@ function state(canvasId = 'c1') {
   return JSON.stringify({
     frames: canvas.frames.map((f) => ({ ...f })),
     pages: canvas.pages,
-    activity: actions.getActivity(canvasId).length,
+    activity: savedActivity(canvasId).length,
     broadcasts: broadcasts.length,
     snapshots: fake.snaps.size,
   })

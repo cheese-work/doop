@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-vibe-add-mcp"
+description = "Enables the vibe_add_mcp command without any pre-configured scope."
+commands.allow = ["vibe_add_mcp"]
+
+[[permission]]
+identifier = "deny-vibe-add-mcp"
+description = "Denies the vibe_add_mcp command without any pre-configured scope."
+commands.deny = ["vibe_add_mcp"]

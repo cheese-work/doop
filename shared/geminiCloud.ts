@@ -3,7 +3,7 @@ import { z } from 'zod'
 export const GEMINI_CLOUD_TIMEOUT_MS = 30 * 60_000
 
 export const geminiCloudJobSchema = z.object({
-  id: z.string().uuid(),
+  id: z.uuid(),
   token: z.string().regex(/^[a-f0-9]{64}$/),
   prompt: z.string().min(1).max(500_000),
   system: z.string().min(1).max(500_000),

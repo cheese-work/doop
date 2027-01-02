@@ -12,6 +12,7 @@ import { runImportWrite } from './canvasWrites.ts'
 import type { Frame } from '../shared/types.ts'
 import { MAX_FRAME_HTML_BYTES } from './limits.ts'
 import { placeInHead } from '../shared/htmlSlots.ts'
+import { rateLimiter } from './rateLimit.ts'
 
 /**
  * Design sync: a PostHog-style snippet (public/doop-sync.js) embedded in an
@@ -160,17 +161,8 @@ const PAGE_MIN_INTERVAL_MS = env.SYNC_PAGE_INTERVAL_MS
  *  updating can return later as an opt-in. */
 const FREEZE_AFTER_MS = env.SYNC_FREEZE_MS
 
-const ingestHits = new Map<string, number[]>()
+const ingests = rateLimiter({ limit: INGESTS_PER_MIN, windowMs: 60_000 })
 const pageLastWrite = new Map<string, number>()
-
-function takeIngestSlot(keyId: string): boolean {
-  const now = Date.now()
-  const hits = (ingestHits.get(keyId) ?? []).filter((t) => now - t < 60_000)
-  if (hits.length >= INGESTS_PER_MIN) return false
-  hits.push(now)
-  ingestHits.set(keyId, hits)
-  return true
-}
 
 /** The snippet runs on a foreign origin, so every response must carry CORS.
  *  `*` is safe here: the secret is in the path, no cookies are involved. */
@@ -294,7 +286,7 @@ export async function handleIngest(req: express.Request, res: express.Response) 
   const html = typeof req.body?.html === 'string' ? req.body.html : ''
   if (!page) return res.status(400).json({ error: 'page (a rooted path) is required' })
 
-  if (!takeIngestSlot(key.id)) {
+  if (!ingests.take(key.id)) {
     res.set('Retry-After', '60')
     return res.status(429).json({ error: 'sync rate limit — slow down' })
   }

@@ -136,6 +136,23 @@ describe('the stall watchdog', () => {
     expect(delay).toBeGreaterThan(150)
   })
 
+  it('files the block an operation ended on, not the delay measured before it', async () => {
+    const lines = vi.spyOn(console, 'log').mockImplementation(() => {})
+    watchdog = startStallWatchdog({ logMs: 0, exitMs: 0, slowMs: 300, logFile })
+    await wait(100)
+    /* ends in the turn the block ends in, as every request that waited on a blocked loop does */
+    await runOperation('GET /api/canvases/c1', 'c1', async () => {
+      await wait(50)
+      block(400)
+    })
+    await wait(50)
+
+    const slow = lines.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith('[slow-op]'))
+    expect(slow).toHaveLength(1)
+    const delay = Number(/worst event-loop delay meanwhile (\d+) ms/.exec(slow[0]!)?.[1])
+    expect(delay).toBeGreaterThan(300)
+  })
+
   it('counts operations past its slots instead of losing track', async () => {
     watchdog = startStallWatchdog({ logMs: 150, exitMs: 0, slowMs: 0, logFile, exit: 'flag' })
     await wait(100)

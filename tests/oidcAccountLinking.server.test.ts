@@ -64,7 +64,15 @@ function startFakeIdp(codeToClaims: Map<string, Record<string, unknown>>): Promi
         req.on('data', (chunk) => (body += chunk))
         req.on('end', () => {
           const code = new URLSearchParams(body).get('code') ?? ''
-          const claims = codeToClaims.get(code) ?? {}
+          const now = Math.floor(Date.now() / 1000)
+          /* what every OIDC provider puts in an ID token, and better-auth 1.7 checks */
+          const claims = {
+            iss: `http://localhost:${port}`,
+            aud: 'test-client',
+            iat: now,
+            exp: now + 300,
+            ...codeToClaims.get(code),
+          }
           res.writeHead(200, { 'Content-Type': 'application/json' })
           res.end(
             JSON.stringify({
@@ -118,12 +126,21 @@ afterAll(async () => {
   await verifying?.stop()
 })
 
-async function driveSsoCallback(client: Client, code: string): Promise<Response> {
-  const initiate = await (
-    await client.post('/api/auth/sign-in/oauth2', { providerId: 'oidc', callbackURL: '/', errorCallbackURL: '/auth' })
-  ).json()
-  const state = new URL(initiate.url).searchParams.get('state')
-  return client.get(`/api/auth/oauth2/callback/oidc?code=${code}&state=${state}`)
+/** The callback path identity providers were given under better-auth 1.6, which Doop still
+ *  sends them and still answers on. */
+const CALLBACK_PATH = '/api/auth/oauth2/callback/oidc'
+
+async function driveSsoCallback(client: Client, code: string, start = '/api/auth/sign-in/social'): Promise<Response> {
+  const body =
+    start === '/api/auth/sign-in/social'
+      ? { provider: 'oidc', callbackURL: '/', errorCallbackURL: '/auth' }
+      : { providerId: 'oidc', callbackURL: '/', errorCallbackURL: '/auth' }
+  const initiate = await (await client.post(start, body)).json()
+  const authorize = new URL(initiate.url).searchParams
+  expect(new URL(authorize.get('redirect_uri') ?? '').pathname).toBe(CALLBACK_PATH)
+  /* the provider echoes the request's nonce in the ID token */
+  codeToClaims.set(code, { ...codeToClaims.get(code), nonce: authorize.get('nonce') })
+  return client.get(`${CALLBACK_PATH}?code=${code}&state=${authorize.get('state')}`)
 }
 
 describe('OIDC account linking against a real (faked-IdP) callback', () => {
@@ -143,6 +160,15 @@ describe('OIDC account linking against a real (faked-IdP) callback', () => {
     const after = await (await client.get('/api/me')).json()
     expect(after.id).toBe(before.id) // same account, not a second one
     expect(after.email).toBe('carol@test.dev')
+  })
+
+  it('still starts SSO for a sign-in page loaded before the upgrade, which asks the 1.6 way', async () => {
+    const client = new Client(server)
+    codeToClaims.set('code-old-tab', { sub: 'oidc-sub-old-tab', email: 'old-tab@test.dev', email_verified: true })
+    const callback = await driveSsoCallback(client, 'code-old-tab', '/api/auth/sign-in/oauth2')
+    expect(callback.status).toBe(302)
+    expect(new URL(callback.headers.get('location') ?? '', 'http://x').searchParams.get('error')).toBeNull()
+    expect((await (await client.get('/api/me')).json()).email).toBe('old-tab@test.dev')
   })
 
   it('keeps a password set before verification working when verification was never required', async () => {
@@ -232,9 +258,9 @@ describe('SIGNUP_EMAIL_DOMAINS on the OAuth path', () => {
     expect(callback.status).toBe(302)
     const location = new URL(callback.headers.get('location') ?? '', 'http://x')
     expect(location.pathname).toBe('/auth')
-    /* better-auth relays the hook's message as the code, underscored -
-       AuthPage.tsx's SIGNUP_RESTRICTED_PREFIX depends on exactly this shape */
-    expect(location.searchParams.get('error')).toMatch(/^Sign_up_is_restricted_to_@jointhetroops\.com/)
+    /* better-auth relays the hook's code and message; AuthPage.tsx shows the description */
+    expect(location.searchParams.get('error')).toBe('SIGNUP_RESTRICTED')
+    expect(location.searchParams.get('error_description')).toMatch(/^Sign up is restricted to @jointhetroops\.com/)
 
     const exists = await client.post('/api/account-exists', { email: 'erin@example.com' })
     expect(await exists.json()).toEqual({ exists: false })

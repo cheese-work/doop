@@ -272,7 +272,7 @@ function paintRuler(canvas: HTMLCanvasElement, side: 'top' | 'left', view: Ruler
  *  from the selection's top-left or else the world origin. Dragging out of
  *  one creates a guide. Drawn on `<canvas>` straight from store
  *  subscriptions, so pan and zoom never re-render React. */
-export function Rulers({ stage }: { stage: RefObject<HTMLDivElement> }) {
+export function Rulers({ stage }: { stage: RefObject<HTMLDivElement | null> }) {
   const top = useRef<HTMLCanvasElement>(null)
   const left = useRef<HTMLCanvasElement>(null)
   const drag = useGuideDrag((s) => s.drag)
@@ -407,7 +407,7 @@ export function Rulers({ stage }: { stage: RefObject<HTMLDivElement> }) {
  *  layer: a hairline (counter-scaled through --zoom) inside a few screen px
  *  of grabbable band. Drag one to move it, back onto its ruler to remove it;
  *  click one and Delete removes it. */
-export const GuideLines = memo(function GuideLines({ stage }: { stage: RefObject<HTMLDivElement> }) {
+export const GuideLines = memo(function GuideLines({ stage }: { stage: RefObject<HTMLDivElement | null> }) {
   /* select the inputs, not the filtered list: that is a fresh array each time */
   const canvas = useStore((s) => s.canvas)
   const activePageId = useStore((s) => s.activePageId)

@@ -51,10 +51,10 @@ async function connect(person: Client, clientId: string): Promise<Tokens> {
     scope: 'openid offline_access',
     state: 'st',
   })
-  const authorize = await person.get(`/api/auth/mcp/authorize?${query}`)
-  let callback = new URL(authorize.headers.get('location') ?? '', server.base)
+  const authorize = await person.navigate(`/api/auth/mcp/authorize?${query}`)
+  let callback = new URL(authorize.location ?? '', server.base)
   if (callback.pathname === '/oauth/consent') {
-    const res = await person.post(`/api/mcp-consent/${callback.searchParams.get('consent_code')}`, { accept: true })
+    const res = await person.post('/api/mcp-consent', { accept: true, oauth_query: callback.search.slice(1) })
     callback = new URL(((await res.json()) as { redirectURI: string }).redirectURI)
   }
   const code = callback.searchParams.get('code')
@@ -132,7 +132,7 @@ describe('connected agents', () => {
     expect((await person.delete(`/api/mcp-connections/${encodeURIComponent(clientId)}`)).status).toBe(200)
 
     expect((await mcpPing(tokens.access_token)).status).toBe(401)
-    expect((await refresh(clientId, tokens.refresh_token)).status).toBe(401)
+    expect((await refresh(clientId, tokens.refresh_token)).status).toBe(400)
     expect(await connections(person)).toEqual([])
     /* the same client on someone else's account keeps working */
     expect((await mcpPing(othersTokens.access_token)).status).toBe(200)
@@ -147,8 +147,8 @@ describe('connected agents', () => {
       code_challenge_method: 'S256',
       scope: 'openid offline_access',
     })
-    const again = await person.get(`/api/auth/mcp/authorize?${query}`)
-    expect(new URL(again.headers.get('location') ?? '', server.base).pathname).toBe('/oauth/consent')
+    const again = await person.navigate(`/api/auth/mcp/authorize?${query}`)
+    expect(new URL(again.location ?? '', server.base).pathname).toBe('/oauth/consent')
   })
 
   it("will not disconnect another person's client", async () => {

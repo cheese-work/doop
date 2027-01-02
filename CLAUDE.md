@@ -30,6 +30,8 @@ Or self-host via Docker: `docker compose up` (real Postgres, port 4400).
 Node must match `.node-version`; the test suite refuses to start on another major. The app is at
 http://localhost:4300 (API on 4400), and `.claude/launch.json` names it `dev` for the preview
 tools. A second copy, such as another worktree, takes other ports: `PORT=4401 VITE_PORT=4301 bun run dev`.
+To hand someone a running app to try a change in (seeded, signed in, several side by side), use
+`bun run local up`: the `local-app` skill.
 
 ## Project layout
 

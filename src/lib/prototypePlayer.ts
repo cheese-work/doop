@@ -6,6 +6,7 @@ import {
   type OverlayPosition,
   type OverlaySettings,
   type ProtoTransition,
+  type SideButtonStep,
 } from '../../shared/prototype'
 import type { Canvas, CanvasPageInfo, Frame } from '../../shared/types'
 import { canvasPages, framePageId } from '../../shared/pages'
@@ -230,6 +231,35 @@ export function historyStep(stack: readonly ProtoPlace[], target: ProtoPlace): '
   if (top && prev && prev.depth === target.depth && prev.frameId === target.frameId && top.depth === prev.depth + 1)
     return 'back'
   return 'jump'
+}
+
+/** Where the player stands when a mouse's side button comes up. */
+export interface SideButtonPlace {
+  /** the depth of the screen on top */
+  depth: number
+  /** an overlay is open over it */
+  overlay: boolean
+  /** the full-page route, whose screens are browser history entries */
+  history: boolean
+  /** the desktop app, where the history behind the prototype is the last tab */
+  shell: boolean
+}
+
+/** What a mouse's Back or Forward button does in the player: the player's own
+ *  Back (`back`: close the overlay, else one screen back), a step of the
+ *  browser's history, or nothing. Presenting over the editor only Back does
+ *  anything. On the full page the screens are history entries: Forward is the
+ *  history's, and so is Back while an earlier screen is behind this one. The
+ *  depth says so, not the player's stack, which Restart empties while the
+ *  entries stay. Back on the first screen leaves, as the browser's own Back
+ *  does, except in the desktop app, where it would switch tabs. */
+export function sideButtonMove(
+  direction: SideButtonStep,
+  place: SideButtonPlace,
+): 'back' | 'history-back' | 'history-forward' | 'none' {
+  if (direction === 'forward') return place.history ? 'history-forward' : 'none'
+  if (place.overlay || !place.history) return 'back'
+  return place.depth > 0 || !place.shell ? 'history-back' : 'none'
 }
 
 /** A frame a viewer can go to: not hidden, and not a standalone shape on the canvas. */

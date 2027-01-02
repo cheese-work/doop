@@ -1,8 +1,15 @@
 import { z } from 'zod'
 
-/* zod fields the server's schemas share: the REST bodies (server/frameSchemas.ts) and the
-   room's messages (shared/roomSchemas.ts). */
+/* zod fields the server's schemas share: the REST bodies (server/frameSchemas.ts), the room's
+   messages (shared/roomSchemas.ts) and the agents' tools (server/agentToolShapes.ts). */
 
-/** A number a position, size or angle can be: not a string, not NaN, not infinity. Its message
- *  is the one a 400 names the field with (`width: must be a finite number`). */
-export const finite = z.number({ invalid_type_error: 'must be a finite number' }).finite('must be a finite number')
+/** An object keyed by any text. Its JSON Schema is the one agents have always been sent, `{ type: 'object',
+ *  additionalProperties }`: zod's converter adds `propertyNames: { type: 'string' }`, which says nothing, and the
+ *  providers that take a subset of JSON Schema have only ever been sent these tools without it. */
+export const keyed = <Value extends z.ZodType>(value: Value) =>
+  z.record(z.string(), value).meta({ propertyNames: undefined })
+
+/** A number a position, size or angle can be: not a string, not NaN, not infinity (zod's number
+ *  takes neither). Its message is the one a 400 names the field with (`width: must be a finite
+ *  number`). */
+export const finite = z.number({ error: 'must be a finite number' })

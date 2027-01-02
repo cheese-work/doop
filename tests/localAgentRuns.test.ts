@@ -181,3 +181,62 @@ describe('local Claude job shape', () => {
     expect((await plain).text).toMatch(/desktop app .* too old/)
   })
 })
+
+describe('CLI agents on the desktop', () => {
+  it('hands a run to a desktop that can run its agent, and names the agent on the job', async () => {
+    const runs = new LocalAgentRuns()
+    const result = runs.start('alice', { agent: 'opencode', model: 'anthropic/claude-sonnet-5' }, harness())
+    /* a page from before CLI agents names none: it runs Claude Code only */
+    expect(runs.poll('alice', 'desktop')).toBeNull()
+    expect(runs.online('alice')).toBe(true)
+    expect(runs.online('alice', 'opencode')).toBe(false)
+    const job = runs.poll('alice', 'desktop', Date.now(), ['claude', 'opencode'])!
+    expect(job).toMatchObject({ agent: 'opencode', model: 'anthropic/claude-sonnet-5' })
+    expect(runs.online('alice', 'opencode')).toBe(true)
+    await runs.finish(job.id, 'alice', 'desktop', { success: true, text: 'Done' })
+    expect(await result).toEqual({ success: true, text: 'Done' })
+  })
+
+  it('leaves a Claude Code job without an agent, as older desktop apps read it', async () => {
+    const runs = new LocalAgentRuns()
+    const result = runs.start('alice', { model: 'default' }, harness())
+    const job = runs.poll('alice', 'desktop', Date.now(), ['opencode', 'claude'])!
+    expect(job.agent).toBeUndefined()
+    await runs.finish(job.id, 'alice', 'desktop', { success: true, text: '' })
+    await result
+  })
+
+  it('skips a run the desktop cannot carry out and takes the next one it can', async () => {
+    const runs = new LocalAgentRuns()
+    const onOpenCode = runs.start('alice', { agent: 'opencode', model: 'default' }, harness())
+    const onClaude = runs.start('alice', { model: 'default' }, harness())
+    const job = runs.poll('alice', 'desktop', Date.now(), ['claude'])!
+    expect(job.agent).toBeUndefined()
+    await runs.finish(job.id, 'alice', 'desktop', { success: true, text: 'claude' })
+    expect(await onClaude).toEqual({ success: true, text: 'claude' })
+    await runs.cancel('alice', 'opencode')
+    expect(await onOpenCode).toMatchObject({ success: false, text: 'Local OpenCode run stopped.' })
+  })
+
+  it("stops one agent's runs and leaves the desktop and its other work alone", async () => {
+    const runs = new LocalAgentRuns()
+    const onClaude = runs.start('alice', { model: 'default' }, harness())
+    const job = runs.poll('alice', 'desktop', Date.now(), ['claude', 'opencode'])!
+    await runs.cancel('alice', 'opencode')
+    expect(runs.online('alice', 'opencode')).toBe(false)
+    expect(runs.online('alice', 'claude')).toBe(true)
+    await runs.finish(job.id, 'alice', 'desktop', { success: true, text: 'kept' })
+    expect(await onClaude).toEqual({ success: true, text: 'kept' })
+  })
+
+  it("stops Claude Code's runs and leaves another agent's run going", async () => {
+    const runs = new LocalAgentRuns()
+    const onClaude = runs.start('alice', { model: 'default' }, harness())
+    const onOpenCode = runs.start('alice', { agent: 'opencode', model: 'default' }, harness())
+    await runs.cancel('alice', 'claude')
+    expect(await onClaude).toMatchObject({ success: false, text: 'Local Claude run stopped.' })
+    const job = runs.poll('alice', 'desktop', Date.now(), ['opencode'])!
+    await runs.finish(job.id, 'alice', 'desktop', { success: true, text: 'kept' })
+    expect(await onOpenCode).toEqual({ success: true, text: 'kept' })
+  })
+})

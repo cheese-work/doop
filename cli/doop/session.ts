@@ -1,6 +1,6 @@
 import { callJson, type Connection } from './client.ts'
 import { need, type Context, type Outcome } from './context.ts'
-import { browserLogin, revokeKey } from './login.ts'
+import { browserLogin, deviceLogin, revokeKey } from './login.ts'
 import { usage } from './errors.ts'
 import {
   createProject,
@@ -39,6 +39,11 @@ export async function login(context: Context): Promise<Outcome> {
       `to sign in there: doop login --server ${linked}`,
     )
   const given = context.flags.key ?? context.args[0]
+  if (context.flags.device && (given || context.flags['no-browser']))
+    throw usage(
+      given ? '--device signs in without a key: pass one or the other' : '--device and --no-browser are two ways in',
+      'doop login --device prints a code to enter on any device; --no-browser prints a link and takes a code back',
+    )
   let account: { name: string; id?: string; email?: string }
   let key: string
   if (given) {
@@ -48,7 +53,9 @@ export async function login(context: Context): Promise<Outcome> {
     key = given
   } else {
     /* no key: the person approves this CLI in their browser, and it is handed one */
-    const signedIn = await browserLogin(server, context.env, context.flags['no-browser'] === true)
+    const signedIn = context.flags.device
+      ? await deviceLogin(server, context.env)
+      : await browserLogin(server, context.env, context.flags['no-browser'] === true)
     account = signedIn.user
     key = signedIn.key
   }

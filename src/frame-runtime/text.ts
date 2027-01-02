@@ -4,6 +4,7 @@ import {
   TEXT_STYLE_PROPERTIES,
   type TextFormatCommand,
 } from '../lib/richText'
+import { pressedKey } from '../lib/keys'
 import { postToEditor } from './channel'
 import { isLocked, LOCKED, styleTarget } from './dom'
 import { cssPath } from './geometry'
@@ -685,7 +686,7 @@ export function installText(): void {
   document.addEventListener('selectionchange', postTextState)
   document.addEventListener('keydown', (ev) => {
     if (!editing || !activeEl || !(ev.metaKey || ev.ctrlKey) || ev.altKey) return
-    const key = (ev.key || '').toLowerCase()
+    const key = pressedKey(ev)
     const shortcuts: Record<string, TextFormatCommand> = { b: 'bold', i: 'italic', u: 'underline' }
     const command = !ev.shiftKey
       ? shortcuts[key]

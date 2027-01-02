@@ -10,7 +10,10 @@ import type { Canvas, Frame } from '../shared/types.ts'
  * Where a mounted screen comes from (RC-636): `get_canvas`, `get_frame` and `list_mounted_apps` over MCP. The real
  * store runs; the mount host and GitHub are one local HTTP server, and persistence is mocked.
  */
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
+
 vi.mock('../server/db/persist.ts', () => ({
+  readTasks: async () => ({ tasks: [], feedback: [] }),
   appendPageAuthor: () => {},
   inheritedAuthors: () => [],
   saveTask: () => {},

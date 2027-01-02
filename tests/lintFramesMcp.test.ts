@@ -38,15 +38,22 @@ const rig = vi.hoisted(() => ({
 const never = () => new Promise<never>(() => {})
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/db/persist.ts', () => ({
+  readTasks: async () => ({ tasks: [], feedback: [] }),
   appendPageAuthor: () => {},
   inheritedAuthors: () => [],
   saveCanvas: () => {},
   saveFrame: () => {},
   saveActivity: () => {},
 }))
+vi.mock('../server/mcpOAuth.ts', () => ({
+  MCP_SCOPES: [],
+  mcpGrant: async () => ({ id: 'grant', userId: 'lint-owner', clientId: null }),
+}))
+vi.mock('../server/mcpConnections.ts', () => ({ touchMcpToken: () => {} }))
 vi.mock('../server/auth.ts', () => ({
-  auth: { api: { getMcpSession: async () => ({ userId: 'lint-owner', clientId: null }) } },
+  auth: {},
   getUserName: async () => 'Lint Owner',
   isBanned: async () => false,
 }))
@@ -137,7 +144,11 @@ beforeAll(async () => {
   const { port } = http.address() as AddressInfo
   base = `http://127.0.0.1:${port}`
   client = new Client({ name: 'lint-frames-test', version: '1.0.0' })
-  await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`)))
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+      requestInit: { headers: { authorization: 'Bearer test-token' } },
+    }),
+  )
 })
 
 afterAll(async () => {
@@ -315,7 +326,11 @@ describe('lint_frames: the absolute deadline', () => {
     const controller = new AbortController()
     const call = fetch(`${base}/mcp`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        authorization: 'Bearer test-token',
+      },
       body: JSON.stringify({
         jsonrpc: '2.0',
         id: 1,

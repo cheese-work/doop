@@ -86,7 +86,10 @@ function cutLayers(frame: Frame, selectors: string[]) {
  *  structure, stacking, transform, visibility. Commands that act on the
  *  selection are registry rows (`ActionMenuItem`); the right-click picked the
  *  layer first, or kept the multi-pick it landed in. */
-function ElementMenuItems({ frame, selector, hit, onExport }: ElementItemsProps) {
+function ElementMenuItems({ frame: shown, selector, hit, onExport }: ElementItemsProps) {
+  /* the live frame: a Layers row hands over the copy it last drew, which a
+     move leaves behind (Copy as PNG and the shape's delete read its box) */
+  const frame = useStore((s) => s.canvas?.frames.find((f) => f.id === shown.id)) ?? shown
   const hidden = selector ? isElementHidden(frame.html, selector) : null
   const exists = hidden !== null
   const locked = !!frame.locked || (selector ? isElementLocked(frame.html, selector) : false)

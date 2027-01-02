@@ -1,12 +1,31 @@
 import { env } from './env.ts'
-import { DESCRIBER_ANTHROPIC_MODEL, DESCRIBER_MODELS } from '../shared/modelMenu.ts'
-import { readConnections, usableAccount, type Connections } from './agentDefaults.ts'
+import { DESCRIBER_ANTHROPIC_MODEL, DESCRIBER_MISTRAL_MODEL, DESCRIBER_MODELS } from '../shared/modelMenu.ts'
+import { localProviderOn, readConnections, usableAccount, type Connections } from './agentDefaults.ts'
+import { NO_CLI_AGENTS } from './cliAgentPreferences.ts'
 import { geminiCloudRuns, geminiCloudWorkerFor } from './geminiCloudRuns.ts'
 import { localAgentRuns, type LocalHarnessRequest } from './localAgentRuns.ts'
-import { isClaudeEffort, isClaudeModel, type LocalAgentResult } from '../shared/localAgent.ts'
+import {
+  CLI_AGENT_NAMES,
+  CLI_DEFAULT_MODEL,
+  cliAgentOf,
+  isClaudeEffort,
+  isClaudeModel,
+  localAgentKindOf,
+  type CliAgentProvider,
+  type LocalAgentResult,
+} from '../shared/localAgent.ts'
 import type { RunnerPick } from '../shared/agentRunner.ts'
 import Anthropic from '@anthropic-ai/sdk'
-import { withFreshToken, accountModelFor, accountVisionFor, accountWithPick, customModelFor } from './modelAccounts.ts'
+import {
+  withFreshToken,
+  accountModelFor,
+  accountVisionFor,
+  accountWithPick,
+  customModelFor,
+  lechatEffortFor,
+  lechatMenu,
+  lechatModelFor,
+} from './modelAccounts.ts'
 import type { AccountKind, BuiltinAccountKind, ModelAccount } from './modelAccounts.ts'
 import { customProviderFetch } from './customProviderFetch.ts'
 import { isCustomProviderKind, type CustomModel, type CustomProviderConfig } from '../shared/customProvider.ts'
@@ -25,10 +44,14 @@ import {
   geminiConfig,
   kimiCodeConfig,
   kimiConfig,
+  lechatConfig,
+  mistralConfig,
   openrouterConfig,
   runChatCompletionsTurn,
   type ChatCompletionsConfig,
 } from './chatCompletionsAgent.ts'
+/* the server tier's Mistral run is the same Chat Completions transport the
+   mistral-key account uses, on the server's own key */
 
 /**
  * Which model runs a Doop Agent turn, and on whose bill.
@@ -40,7 +63,8 @@ import {
  *    the free-task meter stops applying to them;
  *  - the server tier, which pays for the free tasks every account starts
  *    with. DOOP_AGENT_PROVIDER picks what it runs on: 'anthropic' (the
- *    default, on ANTHROPIC_API_KEY) or 'azure' (the AZURE_OPENAI_* vars).
+ *    default, on ANTHROPIC_API_KEY), 'azure' (the AZURE_OPENAI_* vars, GPT on
+ *    Azure) or 'mistral' (MISTRAL_API_KEY on La Plateforme).
  *
  * A run bills exactly ONE person: the requester behind the work it claims. The
  * queue is worked one requester at a time rather than sweeping several people's
@@ -48,8 +72,8 @@ import {
  * else's request.
  */
 
-export type ServerProvider = 'anthropic' | 'azure'
-type Provider = ServerProvider | AccountKind | 'claude-local' | 'gemini-cloud'
+export type ServerProvider = 'anthropic' | 'azure' | 'mistral'
+type Provider = ServerProvider | AccountKind | 'claude-local' | CliAgentProvider | 'gemini-cloud'
 
 export interface AgentTurnRequest {
   /** ordered system blocks; `cache` marks an Anthropic cache breakpoint */
@@ -187,9 +211,49 @@ function azureTier(): AgentModel | null {
   }
 }
 
+/**
+ * The Mistral free tier: a La Plateforme key on MISTRAL_API_KEY, running
+ * DOOP_AGENT_MISTRAL_MODEL over the Chat Completions transport (Mistral's API
+ * speaks it natively). The URL stays a server constant — a configurable one
+ * would be an SSRF target, same reason the Azure endpoint is fixed-shape.
+ */
+function mistralTier(model: string = env.DOOP_AGENT_MISTRAL_MODEL): AgentModel | null {
+  if (!env.MISTRAL_API_KEY) {
+    warnOnce(
+      '[doop-agent] DOOP_AGENT_PROVIDER=mistral needs MISTRAL_API_KEY — the free Doop Agent tier is off. Users who connect a model account of their own still get the agent. See README → "The Doop Agent".',
+    )
+    return null
+  }
+  const apiKey = env.MISTRAL_API_KEY
+  return {
+    provider: 'mistral',
+    label: `Doop (${model})`,
+    vision: true,
+    async run(req) {
+      try {
+        return await runChatCompletionsTurn(mistralConfig(apiKey, model, true), {
+          system: joinSystem(req),
+          tools: req.tools,
+          messages: req.messages,
+          maxTokens: req.maxTokens,
+          signal: req.signal,
+        })
+      } catch (err) {
+        /* these are the SERVER's credentials — "reconnect your account" would
+           send users chasing a connection they don't have */
+        if (err instanceof ModelAuthError) {
+          throw new Error('Mistral rejected this server’s credentials — check MISTRAL_API_KEY', { cause: err })
+        }
+        throw err
+      }
+    },
+  }
+}
+
 const serverTiers: Record<ServerProvider, () => AgentModel | null> = {
   anthropic: anthropicTier,
   azure: azureTier,
+  mistral: mistralTier,
 }
 
 /* an unknown DOOP_AGENT_PROVIDER fails at boot (server/env.ts) */
@@ -224,6 +288,8 @@ const BYO_LABELS: Record<BuiltinAccountKind, string> = {
   'deepseek-key': 'DeepSeek',
   'kimi-key': 'Kimi',
   'kimi-code': 'Kimi Code',
+  'mistral-key': 'Mistral',
+  'mistral-sub': 'Le Chat',
 }
 
 /* the account kinds that run on the Chat Completions transport */
@@ -235,6 +301,7 @@ const CHAT_COMPLETIONS_CONFIGS: Partial<
   'deepseek-key': deepseekConfig,
   'kimi-key': kimiConfig,
   'kimi-code': kimiCodeConfig,
+  'mistral-key': mistralConfig,
 }
 
 /* the OpenAI-shaped transports take one system string; cache breakpoints are
@@ -254,6 +321,10 @@ export interface CustomTarget {
   headers?: Record<string, string>
 }
 
+/** The Messages API version a custom Anthropic-compatible endpoint is spoken
+ *  to in, whatever version the SDK has moved on to for Anthropic's own API. */
+export const CUSTOM_ANTHROPIC_VERSION = '2023-06-01'
+
 /**
  * One turn on a custom provider's model, over the API type its person
  * picked. Every request goes through customProviderFetch (public addresses
@@ -268,8 +339,19 @@ export function customTurn(target: CustomTarget, model: CustomModel): AgentModel
       apiKey: apiKey || null,
       baseURL: config.baseUrl,
       fetch: customProviderFetch,
-      /* no key: say so explicitly, or the SDK refuses to send anything */
-      defaultHeaders: { ...headers, ...(apiKey ? {} : { 'X-Api-Key': null }) },
+      /* What compatible endpoints are built against, and what discoverCustomModels
+         sends them: the key as X-Api-Key under API version 2023-06-01. The SDK
+         would send it as Authorization: Bearer under its own, newer version. With
+         no key the header is omitted explicitly, or the SDK refuses to send
+         anything; omitting Authorization also keeps a credential from this
+         server's environment away from someone else's endpoint. */
+      defaultHeaders: {
+        'anthropic-version': CUSTOM_ANTHROPIC_VERSION,
+        Authorization: null,
+        ...(apiKey ? { 'X-Api-Key': apiKey } : {}),
+        ...headers,
+        ...(apiKey ? {} : { 'X-Api-Key': null }),
+      },
     })
     return async (req) => {
       try {
@@ -314,7 +396,8 @@ export function customTurn(target: CustomTarget, model: CustomModel): AgentModel
 export function withoutImages(messages: Anthropic.MessageParam[]): Anthropic.MessageParam[] {
   const note = { type: 'text' as const, text: IMAGE_OMITTED_NOTE }
   return messages.map((message) => {
-    if (typeof message.content === 'string') return message
+    /* a mid-conversation system message is text only: nothing to swap */
+    if (message.role === 'system' || typeof message.content === 'string') return message
     return {
       ...message,
       content: message.content.map((block) => {
@@ -380,6 +463,39 @@ function byoModel(account: ModelAccount): AgentModel {
       },
     }
   }
+  if (kind === 'mistral-sub') {
+    /* a Le Chat subscription: the refreshed id token is the bearer and the
+       tenant headers come from the sign-in */
+    const model = accountModelFor(account)
+    const option = lechatModelFor(account)
+    const effort = lechatEffortFor(account)
+    return {
+      provider: account.kind,
+      label: `Le Chat (${model}${effort ? `, ${effort} effort` : ''})`,
+      userId: account.userId,
+      vision: option?.vision ?? false,
+      async run(req) {
+        const live = await withFreshToken(account)
+        /* Fail after the resident claims the task, where provider errors can
+           be surfaced on its card instead of aborting the queue sweep. */
+        if (!option)
+          throw new ModelUnavailableError(`Le Chat model ${model} is unavailable. Refresh the model list and retry.`)
+        if (!live.accessToken || !live.accountId || !live.plan) {
+          throw new ModelAuthError('Reconnect your Le Chat subscription in Settings.')
+        }
+        return runChatCompletionsTurn(
+          lechatConfig(live.accessToken, live.accountId, live.plan, model, option.vision, effort),
+          {
+            system: joinSystem(req),
+            tools: req.tools,
+            messages: req.messages,
+            maxTokens: req.maxTokens,
+            signal: req.signal,
+          },
+        )
+      },
+    }
+  }
   const chatCompletionsConfig = CHAT_COMPLETIONS_CONFIGS[kind]
   if (chatCompletionsConfig) {
     if (!account.apiKey) throw new ModelAuthError(`Reconnect your ${BYO_LABELS[kind]} key in Settings.`)
@@ -431,8 +547,8 @@ function byoModel(account: ModelAccount): AgentModel {
  * connecting stops costing us anything from that moment on.
  *
  * `pick` is what the card asked for (the composer's choice): one of the
- * person's connections — the Claude Plan on their desktop or one of their
- * model accounts — and the model and effort on it. Work without a pick (a
+ * person's connections — the Claude Plan or a CLI agent on their desktop, or
+ * one of their model accounts — and the model and effort on it. Work without a pick (a
  * comment, an automation), or with one naming a connection that is gone or
  * switched off, runs on their default (agentDefaults.ts).
  */
@@ -456,7 +572,10 @@ export async function pickModel(payerId?: string, pick?: RunnerPick): Promise<Ag
     return { plan: { enabled: false, model: 'default' }, accounts: [], default: undefined }
   })
   const picked =
-    pick && (pick.provider === 'claude-local' ? connections.plan.enabled : usableAccount(connections, pick.provider))
+    pick &&
+    (localAgentKindOf(pick.provider)
+      ? localProviderOn(connections, pick.provider)
+      : usableAccount(connections, pick.provider))
   const provider = picked ? pick.provider : connections.default
   /* the pick's model and effort apply only to the connection it named */
   const own = picked ? pick : undefined
@@ -479,8 +598,31 @@ export async function pickModel(payerId?: string, pick?: RunnerPick): Promise<Ag
         ),
     }
   }
+  const cliAgent = cliAgentOf(provider)
+  if (cliAgent) {
+    /* like the Plan, a CLI agent never hands its work on while the desktop is away */
+    if (!localAgentRuns.online(payerId, cliAgent)) return null
+    const preference = (connections.cli ?? NO_CLI_AGENTS)[cliAgent]
+    /* a pick names a model the CLI listed, or the CLI's own default */
+    const listed = (id: string | undefined) => id === CLI_DEFAULT_MODEL || (!!id && preference.models.includes(id))
+    const run = { agent: cliAgent, model: own && listed(own.model) ? own.model! : preference.model }
+    const name = CLI_AGENT_NAMES[cliAgent]
+    return {
+      provider: provider as CliAgentProvider,
+      label: run.model === CLI_DEFAULT_MODEL ? name : `${name} (${run.model})`,
+      userId: payerId,
+      runHarness: (req) => localAgentRuns.start(payerId, run, req),
+      run: () =>
+        Promise.reject(
+          new Error('Repository imports require a server provider. Select your connected account in Settings.'),
+        ),
+    }
+  }
   const account = usableAccount(connections, provider)
-  if (account) return byoModel(accountWithPick(account, own))
+  if (account) {
+    if (account.kind === 'mistral-sub') await lechatMenu(account)
+    return byoModel(accountWithPick(account, own))
+  }
   return serverTiers[serverProvider()]()
 }
 
@@ -506,7 +648,10 @@ export function accountDescriber(account: ModelAccount): AgentModel | null {
 }
 
 /** The server tier's describer: Haiku on the Anthropic key, the one
- *  deployment on Azure. Null when the free tier is off. */
+ *  deployment on Azure, Mistral Small on a La Plateforme key. Null when the
+ *  free tier is off. */
 export function serverDescriber(provider: ServerProvider = serverProvider()): AgentModel | null {
-  return provider === 'anthropic' ? anthropicTier(DESCRIBER_ANTHROPIC_MODEL) : azureTier()
+  if (provider === 'anthropic') return anthropicTier(DESCRIBER_ANTHROPIC_MODEL)
+  if (provider === 'mistral') return mistralTier(DESCRIBER_MISTRAL_MODEL)
+  return azureTier()
 }

@@ -3,6 +3,7 @@ import { capture } from './analytics.ts'
 import { env } from './env.ts'
 import { sendMail } from './mailer.ts'
 import { parseProductFeedback, type ProductFeedbackInput } from '../shared/productFeedback.ts'
+import { rateLimiter } from './rateLimit.ts'
 
 /**
  * `POST /api/product-feedback`: a short note from a signed-in person to the
@@ -16,19 +17,7 @@ export function productFeedbackEnabled(): boolean {
 }
 
 /* a note is a few a day at most; this only stops a script from filling the inbox */
-const NOTES_PER_HOUR = 5
-const HOUR_MS = 60 * 60 * 1000
-const recent = new Map<string, number[]>()
-
-function underLimit(userId: string, now: number): boolean {
-  const hits = (recent.get(userId) ?? []).filter((at) => now - at < HOUR_MS)
-  const allowed = hits.length < NOTES_PER_HOUR
-  if (allowed) hits.push(now)
-  recent.set(userId, hits)
-  /* accounts whose hour has passed leave the map, so it never outgrows an hour of senders */
-  for (const [id, times] of recent) if (times.every((at) => now - at >= HOUR_MS)) recent.delete(id)
-  return allowed
-}
+const notes = rateLimiter({ limit: 5, windowMs: 60 * 60 * 1000 })
 
 /** Header values are one line: a name is the sender's to choose. */
 function oneLine(value: string): string {
@@ -63,7 +52,7 @@ productFeedbackRouter.post('/', async (req, res, next) => {
   const feedback = parseProductFeedback(req.body)
   if (!feedback) return res.status(400).json({ error: 'write a short message first' })
   const user = req.user!
-  if (!underLimit(user.id, Date.now()))
+  if (!notes.take(user.id))
     return res.status(429).json({ error: 'that is a lot of feedback in one hour; try again later' })
   try {
     await sendMail(productFeedbackEmail(user, feedback, to))

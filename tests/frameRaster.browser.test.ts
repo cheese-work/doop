@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import type { Page } from 'puppeteer-core'
+import type { HTTPRequest, Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
 import { fixtureUrl, pagePerTest } from './browser'
 
@@ -16,6 +16,7 @@ interface Rendered {
   adopted: number[]
   picked: number[]
   blobbed: number[]
+  chained: number[]
 }
 
 /* the user-triggered export is drawn by the browser showing the frame:
@@ -173,6 +174,44 @@ describe.skipIf(!findBrowserPath())('rasterizing a frame in the browser', () => 
     expect(out.made).toEqual([0, 128, 0, 255])
     expect(out.chart).toEqual([128, 0, 128, 255])
     expect(out.adopted).toEqual([255, 128, 0, 255])
+    expect(out.picked).toEqual([0, 0, 255, 255])
+    expect(out.blobbed).toEqual([0, 128, 128, 255])
+  })
+
+  /* Until an image's bytes are in, the browser names no source for it. A
+     snapshot taken then left a srcset image with no src (a hole in the
+     picture) and an object URL as the bare blob: address, which only the
+     frame's own document can read: the export failed with "Failed to fetch"
+     whenever it beat the image, as on a busy runner. */
+  it('reads an image the frame made from an object URL when the export beats its load', async () => {
+    const out = await page.evaluate(() =>
+      (window as unknown as { renderLiveAtOnce: () => Promise<Rendered> }).renderLiveAtOnce(),
+    )
+    expect(out.blobbed).toEqual([0, 128, 128, 255])
+    expect(out.picked).toEqual([0, 0, 255, 255])
+    /* an image the first one's load handler added is waited for too */
+    expect(out.chained).toEqual([128, 128, 0, 255])
+  })
+
+  it('waits for an image still loading when the export is asked for', async () => {
+    type Live = { showLive: () => Promise<void>; startLiveRender: () => Promise<void>; liveRender: Promise<Rendered> }
+    /* the frame's own request for its srcset image is held; the export's
+       later fetch of the same file, and everything else, goes through */
+    let held: HTTPRequest | null = null
+    let sawHeld = (): void => {}
+    const requested = new Promise<void>((resolve) => (sawHeld = resolve))
+    await page.setRequestInterception(true)
+    page.on('request', (request) => {
+      if (held || !request.url().endsWith('/raster/blue.svg')) return void request.continue()
+      held = request
+      sawHeld()
+    })
+    await page.evaluate(() => (window as unknown as Live).showLive())
+    await requested
+    /* the runtime has the export's question while the image is still out */
+    await page.evaluate(() => (window as unknown as Live).startLiveRender())
+    await held!.continue()
+    const out = await page.evaluate(() => (window as unknown as Live).liveRender)
     expect(out.picked).toEqual([0, 0, 255, 255])
     expect(out.blobbed).toEqual([0, 128, 128, 255])
   })

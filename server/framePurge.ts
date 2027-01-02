@@ -29,8 +29,9 @@ export type PurgeRun = {
   deletedAt: number
   /** the frame's current `deletedAt` in the Trash, for a stale answer */
   currentDeletedAt: () => number | undefined
-  /** called inside the transaction right before COMMIT: may this caller still purge, and is the frame still free of comments */
-  stillMayPurge: () => boolean | 'has_comments'
+  /** resolved once the writers have settled, to the check the transaction runs right before COMMIT: may this
+   *  caller still purge, and is the frame still free of comments */
+  stillMayPurge: () => Promise<() => boolean | 'has_comments'>
   /** credited with the activity line when the purge is finished */
   actor: Actor
 }
@@ -53,13 +54,22 @@ export async function runFramePurge(run: PurgeRun): Promise<PurgeReply> {
     return { status: 500, body: { error: 'purge failed; nothing was deleted' } }
   }
 
+  let stillMayPurge: () => boolean | 'has_comments'
+  try {
+    stillMayPurge = await run.stillMayPurge()
+  } catch (error) {
+    lease.release()
+    console.error('[purge] access check failed', lease.frameId, error)
+    return { status: 500, body: { error: 'purge failed; nothing was deleted' } }
+  }
+
   let result: Awaited<ReturnType<typeof purgeTrashedFrame>>
   try {
     result = await purgeTrashedFrame({
       frameId: lease.frameId,
       canvasId: lease.canvasId,
       deletedAt,
-      stillMayPurge: run.stillMayPurge,
+      stillMayPurge,
       onCommitRequested: (receipt) => {
         lease.receipt = receipt
       },

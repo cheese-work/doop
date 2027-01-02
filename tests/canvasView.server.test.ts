@@ -95,8 +95,8 @@ it('explains how to request access without revealing whether a private canvas ex
   expect(denied.content[0]!.text.replace(canvas, 'absent')).toBe(missing.content[0]!.text)
 })
 
-async function link() {
-  const result = await ticket()
+async function link(id = canvas) {
+  const result = await ticket(id)
   return new URL((JSON.parse(result.result.content[0]!.text) as { url: string }).url).hash.slice(1)
 }
 function redeem(value: string, extra: Record<string, string> = {}) {
@@ -110,6 +110,29 @@ function redeem(value: string, extra: Record<string, string> = {}) {
     body: JSON.stringify({ ticket: value }),
   })
 }
+it('keeps a scoped view read-only when the canvas role is refreshed', async () => {
+  const created = await owner.post('/api/canvases', { name: 'Scoped view role' })
+  expect(created.status).toBe(200)
+  const { id } = (await created.json()) as { id: string }
+  const opened = await redeem(await link(id))
+  expect(opened.status).toBe(200)
+  const cookie = opened.headers.getSetCookie()[0]!.split(';')[0]!
+  const ws = new WebSocket(server.base.replace('http:', 'ws:') + '/ws', { headers: { Cookie: cookie } })
+  try {
+    await once(ws, 'open')
+    const init = once(ws, 'message')
+    ws.send(JSON.stringify({ type: 'join', canvasId: id, clientId: 'camera-role', name: 'camera', kind: 'user' }))
+    const [raw] = await init
+    expect(JSON.parse(String(raw))).toMatchObject({ type: 'init', canvas: { role: 'view' } })
+
+    const update = once(ws, 'message')
+    expect((await owner.patch('/api/canvases/' + id, { linkAccess: 'view' })).status).toBe(200)
+    const [message] = await update
+    expect(JSON.parse(String(message))).toMatchObject({ type: 'role', role: 'view', approver: false })
+  } finally {
+    ws.close()
+  }
+})
 it('refuses cross-origin redemption and an existing human session', async () => {
   const value = await link()
   expect((await redeem(value, { Origin: 'https://attacker.invalid' })).status).toBe(403)
@@ -220,10 +243,10 @@ it('supports OAuth and ends the view when that connection is revoked', async () 
     scope: 'openid offline_access',
     state: 'st',
   })
-  const auth = await owner.get('/api/auth/mcp/authorize?' + params)
-  let location = new URL(auth.headers.get('location')!, server.base)
+  const auth = await owner.navigate('/api/auth/mcp/authorize?' + params)
+  let location = new URL(auth.location!, server.base)
   if (location.pathname === '/oauth/consent') {
-    const consent = await owner.post('/api/mcp-consent/' + location.searchParams.get('consent_code'), { accept: true })
+    const consent = await owner.post('/api/mcp-consent', { accept: true, oauth_query: location.search.slice(1) })
     location = new URL(((await consent.json()) as { redirectURI: string }).redirectURI)
   }
   const tokens = (await (
@@ -239,13 +262,14 @@ it('supports OAuth and ends the view when that connection is revoked', async () 
       }),
     })
   ).json()) as { access_token: string }
+  expect(tokens.access_token).toBeTruthy()
   const response = await ticket(canvas, tokens.access_token)
   const value = new URL((JSON.parse(response.result.content[0]!.text) as { url: string }).url).hash.slice(1)
   const opened = await redeem(value)
   expect(opened.status).toBe(200)
   const headers = { Cookie: opened.headers.getSetCookie()[0]!.split(';')[0]! }
   expect((await fetch(server.base + '/api/mounts/apps/demo/main/index.html', { headers })).status).toBe(200)
-  expect((await owner.delete('/api/mcp-connections/' + registered.client_id)).status).toBe(200)
+  expect((await owner.delete('/api/mcp-connections/' + encodeURIComponent(registered.client_id))).status).toBe(200)
   expect((await fetch(server.base + '/api/mounts/apps/demo/main/index.html', { headers })).status).toBe(403)
 })
 it('refuses an expired ticket even on its first use', async () => {

@@ -16,6 +16,10 @@
  * writes the result once, at the release.
  */
 import { DOOP_ATTR } from '../../shared/doopAttrs'
+import { rotateVector } from '../../shared/frameRotation'
+import type { Frame } from '../../shared/types'
+import { movesHeight, movesWidth, type ResizeHandle } from './elementResize'
+import type { StylePatch } from './frameBridge'
 import { MOD_KEY } from './keys'
 
 export interface Rect {
@@ -239,6 +243,519 @@ export function imageHtml(html: string, box: ImageBox): string {
   img.style.width = style.width
   img.style.height = style.height
   if (box.fit) img.style.objectFit = box.fit
+  if (box.position !== undefined) {
+    if (box.position) img.style.objectPosition = box.position
+    else img.style.removeProperty('object-position')
+  }
+  img.style.removeProperty('object-view-box')
   doc.documentElement.style.overflow = 'hidden'
   return serialize(doc)
+}
+
+/* ---- interactive crop mode ---- */
+
+/** An image's position in its box as percentages (0–100 along each axis), as `object-position` reads. */
+export interface FocalPoint {
+  x: number
+  y: number
+}
+
+export interface ViewBoxInsets {
+  top: number
+  right: number
+  bottom: number
+  left: number
+}
+
+const MIN_CROP_BOX_PX = 16
+const MAX_CROP_ZOOM = 20
+const COVER_EPSILON_PX = 0.5
+
+function clamp(n: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, n))
+}
+
+function roundPct(n: number): number {
+  return Math.round(n * 100) / 100
+}
+
+const X_KEYWORDS: Record<string, number> = { left: 0, center: 50, right: 100 }
+const Y_KEYWORDS: Record<string, number> = { top: 0, center: 50, bottom: 100 }
+
+function parsePositionLength(token: string, boxSpan?: number, drawnSpan?: number): number | null {
+  const pctMatch = /^(-?[\d.]+)%$/.exec(token)
+  if (pctMatch) return Number(pctMatch[1])
+  const pxMatch = /^(-?[\d.]+)(px)?$/.exec(token)
+  if (pxMatch) {
+    const val = Number(pxMatch[1])
+    if (boxSpan !== undefined && drawnSpan !== undefined && Math.abs(boxSpan - drawnSpan) > 0.001) {
+      return (val / (boxSpan - drawnSpan)) * 100
+    }
+    return val === 0 ? 0 : null
+  }
+  return null
+}
+
+/** Parse CSS `object-position` or `background-position` into percentages. */
+export function parsePosition(value: string | undefined, box?: Size, drawn?: Size): FocalPoint {
+  const raw = (value ?? '').trim().toLowerCase()
+  if (!raw) return { x: 50, y: 50 }
+  const tokens = raw.split(/\s+/)
+  if (tokens.length === 1) {
+    const t = tokens[0]!
+    if (t in X_KEYWORDS) return { x: X_KEYWORDS[t]!, y: 50 }
+    if (t in Y_KEYWORDS) return { x: 50, y: Y_KEYWORDS[t]! }
+    const x = parsePositionLength(t, box?.width, drawn?.width)
+    return { x: x ?? 50, y: 50 }
+  }
+  if (tokens.length === 2) {
+    const [first, second] = tokens as [string, string]
+    // Two keywords may appear in vertical-then-horizontal order (e.g. `top left`).
+    if ((first === 'top' || first === 'bottom') && (second === 'left' || second === 'right' || second === 'center')) {
+      return { x: X_KEYWORDS[second]!, y: Y_KEYWORDS[first]! }
+    }
+    const x = first in X_KEYWORDS ? X_KEYWORDS[first]! : (parsePositionLength(first, box?.width, drawn?.width) ?? 50)
+    const y =
+      second in Y_KEYWORDS ? Y_KEYWORDS[second]! : (parsePositionLength(second, box?.height, drawn?.height) ?? 50)
+    return { x, y }
+  }
+  if (tokens.length === 4) {
+    let x = 50
+    let y = 50
+    for (let i = 0; i < 4; i += 2) {
+      const edge = tokens[i]!
+      const off = tokens[i + 1]!
+      if (edge === 'left' || edge === 'right') {
+        const parsed = parsePositionLength(off, box?.width, drawn?.width)
+        if (parsed !== null) x = edge === 'left' ? parsed : 100 - parsed
+      } else if (edge === 'top' || edge === 'bottom') {
+        const parsed = parsePositionLength(off, box?.height, drawn?.height)
+        if (parsed !== null) y = edge === 'top' ? parsed : 100 - parsed
+      }
+    }
+    return { x, y }
+  }
+  return { x: 50, y: 50 }
+}
+
+/** Parse CSS `object-view-box: inset(...)` percentage insets, or null when unset/invalid. */
+export function parseObjectViewBox(value: string | undefined): ViewBoxInsets | null {
+  const raw = (value ?? '').trim()
+  if (!raw || raw === 'none') return null
+  const match = /^inset\(\s*([^)]+)\s*\)$/i.exec(raw)
+  if (!match) return null
+  const parts = match[1]!.trim().split(/\s+/)
+  if (parts.length < 1 || parts.length > 4) return null
+  const nums: number[] = []
+  for (const part of parts) {
+    if (part === '0') {
+      nums.push(0)
+      continue
+    }
+    const m = /^(-?[\d.]+)%$/.exec(part)
+    if (!m) return null
+    nums.push(Number(m[1]))
+  }
+  const top = nums[0]!
+  const right = nums.length >= 2 ? nums[1]! : top
+  const bottom = nums.length >= 3 ? nums[2]! : top
+  const left = nums.length === 4 ? nums[3]! : right
+  if (top + bottom >= 99.9 || left + right >= 99.9) return null
+  if (Math.abs(top) < 1e-4 && Math.abs(right) < 1e-4 && Math.abs(bottom) < 1e-4 && Math.abs(left) < 1e-4) return null
+  return { top, right, bottom, left }
+}
+
+/** Resolve CSS `background-size` into rendered pixel dimensions inside `box`. */
+export function parseBackgroundSize(value: string | undefined, box: Size, natural: Size): Size {
+  const raw = (value ?? '').trim().toLowerCase()
+  const ratio = natural.width > 0 && natural.height > 0 ? natural.width / natural.height : 1
+  if (!raw || raw === 'auto' || raw === 'auto auto') return { ...natural }
+  if (raw === 'cover') {
+    const scale = Math.max(box.width / natural.width, box.height / natural.height)
+    return { width: natural.width * scale, height: natural.height * scale }
+  }
+  if (raw === 'contain') {
+    const scale = Math.min(box.width / natural.width, box.height / natural.height)
+    return { width: natural.width * scale, height: natural.height * scale }
+  }
+  const tokens = raw.split(/\s+/)
+  const parseDim = (token: string | undefined, span: number): number | null => {
+    if (!token || token === 'auto') return null
+    const pctMatch = /^([\d.]+)%$/.exec(token)
+    if (pctMatch) return (Number(pctMatch[1]) / 100) * span
+    const pxMatch = /^([\d.]+)px$/.exec(token)
+    if (pxMatch) return Number(pxMatch[1])
+    return null
+  }
+  const w = parseDim(tokens[0], box.width)
+  const h = parseDim(tokens[1], box.height)
+  if (w !== null && h !== null) return { width: w, height: h }
+  if (w !== null) return { width: w, height: w / ratio }
+  if (h !== null) return { width: h * ratio, height: h }
+  return { ...natural }
+}
+
+/** The minimum rectangle covering `box` at `natural`'s aspect ratio, aligned at `focal`. */
+export function coverImageRect(box: Size, natural: Size, focal: FocalPoint = { x: 50, y: 50 }): Rect {
+  const safeNat =
+    natural.width > 0 && natural.height > 0
+      ? natural
+      : { width: Math.max(1, box.width), height: Math.max(1, box.height) }
+  const scale = Math.max(box.width / safeNat.width, box.height / safeNat.height)
+  const width = safeNat.width * scale
+  const height = safeNat.height * scale
+  return {
+    x: (box.width - width) * (focal.x / 100),
+    y: (box.height - height) * (focal.y / 100),
+    width,
+    height,
+  }
+}
+
+/** Clamp `image`'s position so it continues to cover `box` (or stays within `box` if smaller). */
+export function clampImagePan(image: Rect, box: Rect): Rect {
+  const minX = Math.min(box.x, box.x + box.width - image.width)
+  const maxX = Math.max(box.x, box.x + box.width - image.width)
+  const minY = Math.min(box.y, box.y + box.height - image.height)
+  const maxY = Math.max(box.y, box.y + box.height - image.height)
+  return {
+    ...image,
+    x: clamp(image.x, minX, maxX),
+    y: clamp(image.y, minY, maxY),
+  }
+}
+
+/** Snap a panned `image` so its centre sits on `box`'s centre, on each axis where it is within
+ *  `tolerance` and has room to move (an axis the picture only just covers is centred already).
+ *  `x` / `y` say which axes snapped (a vertical / horizontal centre line to draw). */
+export function snapPanToCenter(image: Rect, box: Rect, tolerance: number): { image: Rect; x: boolean; y: boolean } {
+  const dx = box.x + box.width / 2 - (image.x + image.width / 2)
+  const dy = box.y + box.height / 2 - (image.y + image.height / 2)
+  const x = Math.abs(image.width - box.width) > COVER_EPSILON_PX && Math.abs(dx) <= tolerance
+  const y = Math.abs(image.height - box.height) > COVER_EPSILON_PX && Math.abs(dy) <= tolerance
+  return { image: { ...image, x: x ? image.x + dx : image.x, y: y ? image.y + dy : image.y }, x, y }
+}
+
+/** The crop zoom slider's scale: a share of its track (0 to 1) for a zoom factor, logarithmic so the
+ *  first doubling takes as much track as the last. */
+export function zoomToSlider(zoomFactor: number): number {
+  return clamp(Math.log(Math.max(1, zoomFactor)) / Math.log(MAX_CROP_ZOOM), 0, 1)
+}
+
+/** The zoom factor at a share of the crop zoom slider's track. */
+export function sliderToZoom(share: number): number {
+  return Math.pow(MAX_CROP_ZOOM, clamp(share, 0, 1))
+}
+
+/** Compute where the full picture initially sits (relative to the element's box) when entering crop mode. */
+export function initialCropImageRect(opts: {
+  kind: 'shell' | 'img' | 'background'
+  box: Size
+  natural: Size
+  size: string
+  repeat?: string
+  position: string
+  viewBox?: string
+  shellBox?: ImageBox | null
+}): Rect {
+  const { kind, box, natural, size, repeat = 'no-repeat', position, viewBox, shellBox } = opts
+  const boxRect: Rect = { x: 0, y: 0, width: box.width, height: box.height }
+  const covers = (r: Rect) =>
+    r.width >= box.width - COVER_EPSILON_PX &&
+    r.height >= box.height - COVER_EPSILON_PX &&
+    r.x <= COVER_EPSILON_PX &&
+    r.y <= COVER_EPSILON_PX &&
+    r.x + r.width >= box.width - COVER_EPSILON_PX &&
+    r.y + r.height >= box.height - COVER_EPSILON_PX
+
+  if (kind === 'shell' && shellBox) {
+    const imgRect: Rect = {
+      x: shellBox.left * box.width,
+      y: shellBox.top * box.height,
+      width: shellBox.width * box.width,
+      height: shellBox.height * box.height,
+    }
+    const fit = shellBox.fit || 'fill'
+    if (fit === 'fill') {
+      return covers(imgRect) ? imgRect : coverImageRect(box, natural, parsePosition(position))
+    }
+    const inner = initialCropImageRect({
+      kind: 'img',
+      box: { width: imgRect.width, height: imgRect.height },
+      natural,
+      size: fit,
+      position: shellBox.position ?? position,
+      viewBox,
+    })
+    const combined: Rect = {
+      x: imgRect.x + inner.x,
+      y: imgRect.y + inner.y,
+      width: inner.width,
+      height: inner.height,
+    }
+    return covers(combined) ? combined : coverImageRect(box, natural, parsePosition(position))
+  }
+
+  if (kind === 'img') {
+    const insets = parseObjectViewBox(viewBox)
+    if (insets) {
+      const fracX = 1 - (insets.left + insets.right) / 100
+      const fracY = 1 - (insets.top + insets.bottom) / 100
+      const viewNat = { width: natural.width * fracX, height: natural.height * fracY }
+      const pos = parsePosition(position)
+      const viewRect = coverImageRect(box, viewNat, pos)
+      const fullW = viewRect.width / fracX
+      const fullH = viewRect.height / fracY
+      return clampImagePan(
+        {
+          x: viewRect.x - (insets.left / 100) * fullW,
+          y: viewRect.y - (insets.top / 100) * fullH,
+          width: fullW,
+          height: fullH,
+        },
+        boxRect,
+      )
+    }
+    if (size === 'cover') return coverImageRect(box, natural, parsePosition(position))
+    if (
+      size === 'none' &&
+      natural.width >= box.width - COVER_EPSILON_PX &&
+      natural.height >= box.height - COVER_EPSILON_PX
+    ) {
+      const pos = parsePosition(position, box, natural)
+      return clampImagePan(
+        {
+          x: (box.width - natural.width) * (pos.x / 100),
+          y: (box.height - natural.height) * (pos.y / 100),
+          width: natural.width,
+          height: natural.height,
+        },
+        boxRect,
+      )
+    }
+    return coverImageRect(box, natural, parsePosition(position))
+  }
+
+  // background image
+  if (size === 'cover') return coverImageRect(box, natural, parsePosition(position))
+  if (repeat === 'no-repeat' && size !== 'contain' && size !== '100% 100%') {
+    const drawn = parseBackgroundSize(size, box, natural)
+    if (drawn.width >= box.width - COVER_EPSILON_PX && drawn.height >= box.height - COVER_EPSILON_PX) {
+      const pos = parsePosition(position, box, drawn)
+      return clampImagePan(
+        {
+          x: (box.width - drawn.width) * (pos.x / 100),
+          y: (box.height - drawn.height) * (pos.y / 100),
+          width: drawn.width,
+          height: drawn.height,
+        },
+        boxRect,
+      )
+    }
+  }
+  return coverImageRect(box, natural, parsePosition(position))
+}
+
+/** Scale the full picture from a corner or edge handle in crop mode, keeping its
+ *  natural aspect ratio and clamping so it always covers `box`. */
+export function resizeCropImage(
+  handle: ResizeHandle,
+  startImage: Rect,
+  box: Rect,
+  natural: Size,
+  delta: { dx: number; dy: number },
+  { fromCenter = false }: { fromCenter?: boolean } = {},
+): Rect {
+  const ratio =
+    natural.width > 0 && natural.height > 0
+      ? natural.width / natural.height
+      : startImage.width / Math.max(1, startImage.height)
+  const coverW = Math.max(box.width, box.height * ratio)
+  const maxW = coverW * MAX_CROP_ZOOM
+  const sx = handle.includes('w') ? -1 : handle.includes('e') ? 1 : 0
+  const sy = handle.includes('n') ? -1 : handle.includes('s') ? 1 : 0
+  const mul = fromCenter ? 2 : 1
+
+  let targetW = startImage.width
+  if (movesWidth(handle) && movesHeight(handle)) {
+    const candW = startImage.width + sx * delta.dx * mul
+    const candH = startImage.height + sy * delta.dy * mul
+    const scaleW = candW / Math.max(1, startImage.width)
+    const scaleH = candH / Math.max(1, startImage.height)
+    targetW = startImage.width * (Math.abs(scaleW - 1) >= Math.abs(scaleH - 1) ? scaleW : scaleH)
+  } else if (movesWidth(handle)) {
+    targetW = startImage.width + sx * delta.dx * mul
+  } else {
+    targetW = (startImage.height + sy * delta.dy * mul) * ratio
+  }
+
+  const width = clamp(targetW, coverW, maxW)
+  const height = width / ratio
+
+  let x: number
+  let y: number
+  if (fromCenter) {
+    x = startImage.x + (startImage.width - width) / 2
+    y = startImage.y + (startImage.height - height) / 2
+  } else {
+    x =
+      sx < 0
+        ? startImage.x + startImage.width - width
+        : sx > 0
+          ? startImage.x
+          : startImage.x + (startImage.width - width) / 2
+    y =
+      sy < 0
+        ? startImage.y + startImage.height - height
+        : sy > 0
+          ? startImage.y
+          : startImage.y + (startImage.height - height) / 2
+  }
+  return clampImagePan({ x, y, width, height }, box)
+}
+
+/** Current zoom factor of `image` relative to the minimum cover size of `box` (1 = 100%). */
+export function cropZoomFactor(image: Rect, box: Size, natural: Size): number {
+  const cover = coverImageRect(box, natural)
+  if (cover.width <= 0) return 1
+  return Math.max(1, image.width / cover.width)
+}
+
+/** Scale `image` to `zoomFactor` (relative to cover size) about the center of `box`, clamped to cover `box`. */
+export function zoomCropImage(image: Rect, box: Rect, natural: Size, zoomFactor: number): Rect {
+  const cover = coverImageRect({ width: box.width, height: box.height }, natural)
+  const clampedZoom = clamp(zoomFactor, 1, MAX_CROP_ZOOM)
+  const nextW = cover.width * clampedZoom
+  const nextH = cover.height * clampedZoom
+  const boxCx = box.x + box.width / 2
+  const boxCy = box.y + box.height / 2
+  const fx = image.width > 0 ? (boxCx - image.x) / image.width : 0.5
+  const fy = image.height > 0 ? (boxCy - image.y) / image.height : 0.5
+  return clampImagePan(
+    {
+      x: boxCx - fx * nextW,
+      y: boxCy - fy * nextH,
+      width: nextW,
+      height: nextH,
+    },
+    box,
+  )
+}
+
+/** Move edges/corners of the crop box (standalone image shell) while the picture stays fixed. */
+export function resizeCropBox(
+  handle: ResizeHandle,
+  startBox: Rect,
+  image: Rect,
+  delta: { dx: number; dy: number },
+): Rect {
+  let left = startBox.x
+  let right = startBox.x + startBox.width
+  let top = startBox.y
+  let bottom = startBox.y + startBox.height
+
+  const imgLeft = image.x
+  const imgRight = image.x + image.width
+  const imgTop = image.y
+  const imgBottom = image.y + image.height
+  const minW = Math.min(MIN_CROP_BOX_PX, image.width)
+  const minH = Math.min(MIN_CROP_BOX_PX, image.height)
+
+  if (handle.includes('w')) left = clamp(startBox.x + delta.dx, imgLeft, right - minW)
+  if (handle.includes('e')) right = clamp(startBox.x + startBox.width + delta.dx, left + minW, imgRight)
+  if (handle.includes('n')) top = clamp(startBox.y + delta.dy, imgTop, bottom - minH)
+  if (handle.includes('s')) bottom = clamp(startBox.y + startBox.height + delta.dy, top + minH, imgBottom)
+
+  return { x: left, y: top, width: right - left, height: bottom - top }
+}
+
+/** Convert a crop-mode image rect into CSS inline styles for an `<img>` or `background-image`. */
+export function cropToStylePatch(kind: 'img' | 'background', box: Size, image: Rect, natural: Size): StylePatch {
+  const cover = coverImageRect(box, natural)
+  const atCoverScale =
+    Math.abs(image.width - cover.width) <= COVER_EPSILON_PX && Math.abs(image.height - cover.height) <= COVER_EPSILON_PX
+
+  const pctX =
+    Math.abs(box.width - image.width) > COVER_EPSILON_PX
+      ? roundPct(clamp((image.x / (box.width - image.width)) * 100, 0, 100))
+      : 50
+  const pctY =
+    Math.abs(box.height - image.height) > COVER_EPSILON_PX
+      ? roundPct(clamp((image.y / (box.height - image.height)) * 100, 0, 100))
+      : 50
+
+  if (kind === 'background') {
+    if (atCoverScale) {
+      return {
+        'background-size': 'cover',
+        'background-position': `${pctX}% ${pctY}%`,
+        'background-repeat': 'no-repeat',
+      }
+    }
+    const widthPct = roundPct((image.width / Math.max(1, box.width)) * 100)
+    const sizeValue =
+      natural.width > 0 && natural.height > 0
+        ? `${widthPct}% auto`
+        : `${widthPct}% ${roundPct((image.height / Math.max(1, box.height)) * 100)}%`
+    return {
+      'background-size': sizeValue,
+      'background-position': `${pctX}% ${pctY}%`,
+      'background-repeat': 'no-repeat',
+    }
+  }
+
+  // kind === 'img'
+  if (atCoverScale) {
+    return {
+      'object-fit': 'cover',
+      'object-position': `${pctX}% ${pctY}%`,
+      'object-view-box': null,
+    }
+  }
+  const left = roundPct(clamp((-image.x / Math.max(1, image.width)) * 100, 0, 99))
+  const right = roundPct(clamp(((image.width + image.x - box.width) / Math.max(1, image.width)) * 100, 0, 99))
+  const top = roundPct(clamp((-image.y / Math.max(1, image.height)) * 100, 0, 99))
+  const bottom = roundPct(clamp(((image.height + image.y - box.height) / Math.max(1, image.height)) * 100, 0, 99))
+  // Fallback focal point for engines without `object-view-box`: keep the visible center in view.
+  const focalX = roundPct(clamp(((box.width / 2 - image.x) / Math.max(1, image.width)) * 100, 0, 100))
+  const focalY = roundPct(clamp(((box.height / 2 - image.y) / Math.max(1, image.height)) * 100, 0, 100))
+  return {
+    'object-fit': 'cover',
+    'object-position': `${focalX}% ${focalY}%`,
+    'object-view-box': `inset(${top}% ${right}% ${bottom}% ${left}%)`,
+  }
+}
+
+/** Convert a crop-mode box + image rect into a Frame patch for a standalone pasted image shell. */
+export function cropToShellPatch(
+  frame: Pick<Frame, 'x' | 'y' | 'width' | 'height' | 'rotation' | 'html'>,
+  box: Rect,
+  image: Rect,
+  fit: 'cover' | 'fill' = 'cover',
+): Partial<Frame> {
+  const imgBox: ImageBox = {
+    left: (image.x - box.x) / Math.max(1, box.width),
+    top: (image.y - box.y) / Math.max(1, box.height),
+    width: image.width / Math.max(1, box.width),
+    height: image.height / Math.max(1, box.height),
+    fit,
+    position: '50% 50%',
+  }
+  const html = imageHtml(frame.html, imgBox)
+  const boxChanged =
+    Math.abs(box.x) > 0.01 ||
+    Math.abs(box.y) > 0.01 ||
+    Math.abs(box.width - frame.width) > 0.01 ||
+    Math.abs(box.height - frame.height) > 0.01
+  if (!boxChanged) return { html }
+  const localShift = {
+    x: box.x + box.width / 2 - frame.width / 2,
+    y: box.y + box.height / 2 - frame.height / 2,
+  }
+  const worldShift = rotateVector(localShift, frame.rotation ?? 0)
+  const width = Math.max(1, Math.round(box.width))
+  const height = Math.max(1, Math.round(box.height))
+  const x = Math.round(frame.x + frame.width / 2 + worldShift.x - width / 2)
+  const y = Math.round(frame.y + frame.height / 2 + worldShift.y - height / 2)
+  return { x, y, width, height, html }
 }

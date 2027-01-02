@@ -1,4 +1,8 @@
 import { serializeOuter, type DefaultTreeAdapterTypes as Tree } from 'parse5'
+import { Input, type AtRule, type ChildNode, type Node, type Root, type Rule } from 'postcss'
+import tokenizer from 'postcss/lib/tokenize'
+import safeParse from 'postcss-safe-parser'
+import selectorParser, { type Node as SelectorNode } from 'postcss-selector-parser'
 import { parse } from './workBudget.ts'
 import { elementIs } from './parse5Select.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
@@ -36,51 +40,28 @@ const INHERITED = new Set([
 
 const GROUP_AT_RULES = new Set(['media', 'supports', 'container', 'layer'])
 
+interface Declaration {
+  name: string
+  value: string
+}
+
 type CssNode =
-  | { kind: 'rule'; selector: string; body: string }
+  | { kind: 'rule'; selector: string; body: string; declarations: Declaration[] }
   | { kind: 'group'; prelude: string; nodes: CssNode[] }
   | { kind: 'atomic'; name: string; text: string; prelude: string; body: string }
 
-const URL_FUNCTION = /(?:^|[^\w-])url$/i
-
-/** Past an unquoted `url(` whose `(` sits at `open`: its `)`, since a `/*` or a brace in the address
- *  is part of it. Any other paren, a quoted url or one never closed is left at `open` for the
- *  usual rules to read. */
-function pastUrl(css: string, open: number): number {
-  if (!URL_FUNCTION.test(css.slice(Math.max(0, open - 4), open))) return open
-  let i = open + 1
-  while (/\s/.test(css[i] ?? '')) i++
-  if (css[i] === '"' || css[i] === "'") return open
-  for (; i < css.length; i++) {
-    if (css[i] === '\\') i++
-    else if (css[i] === ')') return i
-  }
-  return open
-}
-
-/** The end of a block whose `{` sits at `open`, skipping strings, escapes and unquoted urls. An escaped
- *  quote or brace (Tailwind's `\'` in `[class*='size-']`) is part of a name, not a string.
- *  -1 when the block never closes. */
-function blockEnd(css: string, open: number): number {
-  let depth = 0
-  let quote = ''
-  for (let i = open; i < css.length; i++) {
-    const char = css[i]
-    if (char === '\\') i++
-    else if (quote) {
-      if (char === quote) quote = ''
-    } else if (char === '"' || char === "'") quote = char
-    else if (char === '(') i = pastUrl(css, i)
-    else if (char === '{') depth++
-    else if (char === '}' && --depth === 0) return i
-  }
-  return -1
-}
+/*
+ * Reading a sheet: postcss's tokenizer finds the comments and any string left open, and
+ * postcss's forgiving parser the rules. Every text kept (a selector, a block's body, a prelude) is
+ * a slice of the sheet as written, comments cut, so a rule kept is byte for byte the rule its author
+ * wrote. Only what the reading of rules loses is reported: a declaration inside a rule that does not
+ * read (`color red`) costs that declaration alone, as in a browser, and is not.
+ */
 
 interface ReadCss {
   nodes: CssNode[]
-  /** The first place reading went wrong, to the end of the sheet: text outside any rule
-   *  (skipped), or a block or string never closed (everything after it folded into it). */
+  /** The first place reading went wrong, to the end of the sheet (or of the group it sits in):
+   *  text outside any rule, or a block or string never closed. */
   unread: string | null
 }
 
@@ -88,97 +69,173 @@ interface Uncommented {
   css: string
   /** a comment never closed, which runs to the end of the sheet as in a browser */
   unclosed: string | null
+  /** where, in `css`, the first string left open starts */
+  openString: number | null
 }
 
-/** The sheet without its comments, read like `blockEnd` reads: a `/*` inside a string, after an
- *  escape or inside an unquoted url() is text, and quotes inside a comment open no string. */
-function withoutComments(css: string): Uncommented {
-  let kept = ''
-  let from = 0
-  let quote = ''
-  for (let i = 0; i < css.length; i++) {
-    const char = css[i]
-    if (char === '\\') i++
-    else if (quote) {
-      if (char === quote) quote = ''
-    } else if (char === '"' || char === "'") quote = char
-    else if (char === '(') i = pastUrl(css, i)
-    else if (char === '/' && css[i + 1] === '*') {
-      kept += css.slice(from, i)
-      const close = css.indexOf('*/', i + 2)
-      if (close === -1) return { css: kept, unclosed: css.slice(i).trim() || null }
-      from = close + 2
-      i = close + 1
-    }
-  }
-  return { css: kept + css.slice(from), unclosed: null }
-}
-
-function readCss(source: string): ReadCss {
-  const { css, unclosed } = withoutComments(source)
-  const read = readNodes(css)
-  /* a comment never closed ends the sheet, so whatever went wrong before it runs into it */
-  return { nodes: read.nodes, unread: [read.unread, unclosed].filter(Boolean).join(' ') || null }
-}
-
-/** The rules of a sheet with no comments left in it. */
-function readNodes(css: string): ReadCss {
-  const nodes: CssNode[] = []
-  let unread: string | null = null
-  const note = (from: number) => (unread ??= css.slice(from).trim() || null)
-  let at = 0
-  while (at < css.length) {
-    let open = -1
-    let semi = -1
-    let quote = ''
-    for (let i = at; i < css.length; i++) {
-      const char = css[i]
-      if (char === '\\') i++
-      else if (quote) {
-        if (char === quote) quote = ''
-      } else if (char === '"' || char === "'") quote = char
-      else if (char === '(') i = pastUrl(css, i)
-      else if (char === '{') {
-        open = i
-        break
-      } else if (char === ';') {
-        semi = i
-        break
-      }
-    }
-    if (semi !== -1) {
-      const text = css.slice(at, semi).trim()
-      if (text.startsWith('@'))
-        nodes.push({ kind: 'atomic', name: atName(text), text: `${text};`, prelude: '', body: '' })
-      else if (text) note(at)
-      at = semi + 1
+/** The sheet without its comments, cut where the tokenizer finds them: a `/*` inside a string,
+ *  after an escape or inside an unquoted url() is text, and quotes inside a comment open no string.
+ *  A previous source map is never loaded, so a broken `sourceMappingURL` annotation is just text. */
+function withoutComments(source: string): Uncommented {
+  const tokens = tokenizer(new Input(source, { map: { prev: false } }), { ignoreErrors: true })
+  let css = ''
+  let openString: number | null = null
+  for (let token = tokens.nextToken(); token; token = tokens.nextToken()) {
+    const [type, text] = token
+    if (type === 'comment') {
+      if (text.length < 4 || !text.endsWith('*/')) return { css, unclosed: text.trim() || null, openString }
       continue
     }
-    if (open === -1) {
-      note(at)
-      break
-    }
-    const closed = blockEnd(css, open)
-    /* never closed: like a browser, the block runs to the end, but whatever followed it
-       (the rest of the sheet, behind an unclosed string) is read as part of it */
-    const end = closed === -1 ? css.length : closed
-    const prelude = css.slice(at, open).trim()
-    const body = css.slice(open + 1, end)
-    if (prelude.startsWith('@')) {
-      const name = atName(prelude)
-      if (GROUP_AT_RULES.has(name)) {
-        const inner = readNodes(body)
-        nodes.push({ kind: 'group', prelude, nodes: inner.nodes })
-        unread ??= inner.unread
-      } else nodes.push({ kind: 'atomic', name, text: `${prelude}{${body}}`, prelude, body })
-    } else if (prelude) {
-      nodes.push({ kind: 'rule', selector: prelude, body })
-    }
-    if (closed === -1) note(at)
-    at = end + 1
+    /* left open, the tokenizer hands back the quote alone */
+    if (type === 'string' && (text.length < 2 || text.at(-1) !== text[0])) openString ??= css.length
+    css += text
   }
-  return { nodes, unread }
+  return { css, unclosed: null, openString }
 }
+
+const startOf = (node: Node) => node.source?.start?.offset ?? 0
+
+const preludeOf = (rule: AtRule) => `@${rule.name}${rule.raws.afterName ?? ''}${rule.params}`
+
+/** A block's text: after its `{` (the first past its prelude, which holds none once read) to its
+ *  `}`, or to the end of the sheet when it never closes, as in a browser. */
+function blockOf(css: string, node: Node, prelude: string): { open: number; body: string; close: number } {
+  const open = css.indexOf('{', startOf(node) + prelude.length)
+  const end = node.source?.end?.offset
+  const close = end !== undefined && css[end - 1] === '}' ? end - 1 : (end ?? css.length)
+  return { open, body: css.slice(open + 1, close), close }
+}
+
+/** A rule's own declarations, each value as written (`!important` and all). */
+function declarationsOf(css: string, rule: Rule): Declaration[] {
+  return rule.nodes.flatMap((node) => {
+    if (node.type !== 'decl') return []
+    const text = css.slice(startOf(node), node.source?.end?.offset)
+    const value = text.slice(text.indexOf(':') + 1).trim()
+    return [{ name: node.prop, value: (value.endsWith(';') ? value.slice(0, -1) : value).trim() }]
+  })
+}
+
+/** The at-rule when it is a group (`@media`, `@supports`, `@container`, `@layer`) whose rules are read. */
+const groupOf = (node: ChildNode): AtRule | null =>
+  node.type === 'atrule' && node.nodes && GROUP_AT_RULES.has(atName(`@${node.name}`)) ? node : null
+
+/** The rules as postcss reads them from a sheet with no comments left in it, none from `until` on. */
+function cssNodes(css: string, list: ChildNode[], until: number): CssNode[] {
+  return list.flatMap((node): CssNode[] => {
+    if (startOf(node) >= until) return []
+    if (node.type === 'rule') {
+      if (!node.selector) return []
+      const { body } = blockOf(css, node, node.selector)
+      return [{ kind: 'rule', selector: node.selector, body, declarations: declarationsOf(css, node) }]
+    }
+    if (node.type !== 'atrule') return []
+    const prelude = preludeOf(node)
+    const group = groupOf(node)
+    if (group) return [{ kind: 'group', prelude, nodes: cssNodes(css, group.nodes ?? [], until) }]
+    const name = atName(prelude)
+    if (!node.nodes) return [{ kind: 'atomic', name, text: `${prelude};`, prelude: '', body: '' }]
+    const { body } = blockOf(css, node, prelude)
+    return [{ kind: 'atomic', name, text: `${prelude}{${body}}`, prelude, body }]
+  })
+}
+
+interface Failure {
+  /** where to say reading went wrong */
+  at: number
+  /** where reading ends: a string never closed reads the rest of the sheet into itself, so no rule
+   *  starts after it, and what is lost runs to the end of the sheet */
+  until: number
+}
+
+/** Where, between `from` and `to`, the forgiving parser passed over text: anything but blanks and
+ *  `;` outside a rule or an at-rule (a word, a `}`, a declaration with no rule), at the top or in a
+ *  group. A block never closed counts from its start. */
+function strayText(css: string, list: ChildNode[], from: number, to: number): number | undefined {
+  let cursor = from
+  const gap = (end: number) => {
+    const at = css.slice(cursor, end).search(/[^\s;]/)
+    return at === -1 ? undefined : cursor + at
+  }
+  for (const node of list) {
+    if (node.type !== 'rule' && node.type !== 'atrule') continue
+    const before = gap(startOf(node))
+    if (before !== undefined) return before
+    if (node.nodes && node.source?.end?.offset === undefined) return startOf(node)
+    const group = groupOf(node)
+    if (group) {
+      const { open, close } = blockOf(css, group, preludeOf(group))
+      const inner = strayText(css, group.nodes ?? [], open + 1, close)
+      if (inner !== undefined) return inner
+    }
+    cursor = node.source?.end?.offset ?? to
+  }
+  return gap(to)
+}
+
+/** Where the rule holding `at` starts, the innermost one through groups. */
+function holderOf(list: ChildNode[], at: number): number | undefined {
+  for (const node of list) {
+    const end = node.source?.end?.offset ?? Infinity
+    if (node.type === 'decl' || node.type === 'comment' || startOf(node) > at || at >= end) continue
+    const group = groupOf(node)
+    return (group && holderOf(group.nodes ?? [], at)) ?? startOf(node)
+  }
+  return undefined
+}
+
+/** The earlier of a string left open (said from the rule holding it) and text the rules passed over. */
+function firstFailure(css: string, root: Root, openString: number | null): Failure | null {
+  const stray = strayText(css, root.nodes, 0, css.length)
+  const open: Failure | null =
+    openString === null ? null : { at: holderOf(root.nodes, openString) ?? openString, until: openString }
+  if (stray === undefined) return open
+  return open && open.at <= stray ? open : { at: stray, until: Infinity }
+}
+
+/** From `at` to the end of what was being read there: the group it sits in, else the sheet. */
+function excerptFrom(css: string, list: ChildNode[], at: number, end = css.length): string {
+  for (const node of list) {
+    const group = groupOf(node)
+    if (!group || startOf(group) >= at) continue
+    const { close } = blockOf(css, group, preludeOf(group))
+    if (at < close) return excerptFrom(css, group.nodes ?? [], at, close)
+  }
+  return css.slice(at, end).trim()
+}
+
+function readSheet(source: string): ReadCss {
+  const { css, unclosed, openString } = withoutComments(source)
+  /* a parser handed a string gives a Root; a Document comes only from syntaxes that embed CSS */
+  const root = safeParse(css) as Root
+  const failure = firstFailure(css, root, openString)
+  const nodes = cssNodes(css, root.nodes, failure?.until ?? Infinity)
+  /* a string left open loses the rest of the sheet, out of any group it sits in */
+  const lost =
+    failure && (failure.until === Infinity ? excerptFrom(css, root.nodes, failure.at) : css.slice(failure.at))
+  /* a comment never closed ends the sheet, so whatever went wrong before it runs into it */
+  return { nodes, unread: [lost?.trim(), unclosed].filter(Boolean).join(' ') || null }
+}
+
+/** `read`, remembering what it gave for its last inputs (forgotten all at once past `limit`). What it
+ *  gives is shared, and never changed by a caller. */
+function remembered<T>(read: (text: string) => T, limit: number): (text: string) => T {
+  const known = new Map<string, T>()
+  return (text) => {
+    const seen = known.get(text)
+    if (seen !== undefined) return seen
+    if (known.size >= limit) known.clear()
+    const value = read(text)
+    known.set(text, value)
+    return value
+  }
+}
+
+/* one frame write reads the page's sheet once per main in it, and each main asks of every selector
+   in it more than once */
+const readCss = remembered(readSheet, 8)
+const selectorsOf = remembered(readSelectors, 20_000)
+const compoundsOf = remembered(readCompounds, 20_000)
 
 function parseCss(source: string): CssNode[] {
   return readCss(source).nodes
@@ -198,59 +255,15 @@ function atName(prelude: string): string {
   return (/^@(-[a-z]+-)?([a-z-]+)/i.exec(prelude)?.[2] ?? '').toLowerCase()
 }
 
-export function splitTopLevel(text: string, separator: string): string[] {
-  const parts: string[] = []
-  let depth = 0
-  let quote = ''
-  let start = 0
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i]
-    if (quote) {
-      if (char === quote && text[i - 1] !== '\\') quote = ''
-    } else if (char === '\\') i++
-    else if (char === '"' || char === "'") quote = char
-    else if (char === '(' || char === '[') depth++
-    else if (char === ')' || char === ']') depth--
-    else if (char === separator && depth === 0) {
-      parts.push(text.slice(start, i).trim())
-      start = i + 1
-    }
-  }
-  parts.push(text.slice(start).trim())
-  return parts
-}
+const selectorReader = selectorParser()
 
-/** A complex selector cut at its combinators: `.a > .b c` → `.a`, `.b`, `c`, keeping each combinator. */
-function compoundsOf(selector: string): { compound: string; combinator: string }[] {
-  const pieces: { compound: string; combinator: string }[] = []
-  let current = ''
-  let pending = ''
-  let depth = 0
-  const flush = () => {
-    if (current) pieces.push({ compound: current, combinator: pending })
-    current = ''
+/** A selector list's selectors as written, or the list whole when it does not read as one. */
+function readSelectors(list: string): string[] {
+  try {
+    return selectorReader.astSync(list).nodes.map((selector) => selector.toString().trim())
+  } catch {
+    return [list.trim()]
   }
-  for (let i = 0; i < selector.length; i++) {
-    const char = selector[i]!
-    if (char === '\\') {
-      current += selector.slice(i, i + 2)
-      i++
-      continue
-    }
-    if (char === '(' || char === '[') depth++
-    if (char === ')' || char === ']') depth--
-    if (depth === 0 && (char === '>' || char === '+' || char === '~')) {
-      flush()
-      pending = char
-    } else if (depth === 0 && /\s/.test(char)) {
-      if (current) {
-        flush()
-        pending = ' '
-      }
-    } else current += char
-  }
-  flush()
-  return pieces
 }
 
 interface Tokens {
@@ -260,69 +273,58 @@ interface Tokens {
   attrs: Set<string>
 }
 
-/** `.hover\\:bg-red` names the class `hover:bg-red`. */
-function unescapeCss(text: string): string {
-  return text.replace(/\\([0-9a-f]{1,6})\s?|\\(.)/gi, (_match, hex: string | undefined, char: string) =>
-    hex ? String.fromCodePoint(parseInt(hex, 16)) : char,
-  )
+const noTokens = (): Tokens => ({ tags: new Set(), classes: new Set(), ids: new Set(), attrs: new Set() })
+
+/** One compound of a complex selector, the combinator before it, and what it requires of an
+ *  element: names unescaped (`.hover\:bg-red` names `hover:bg-red`), pseudo-classes requiring
+ *  nothing we can check here. */
+interface Compound {
+  compound: string
+  combinator: string
+  wanted: Tokens
 }
 
-/** Past a bracket or paren at `open`, skipping strings, escapes and whatever nests inside it. */
-function pastGroup(text: string, open: number): number {
-  let depth = 0
-  let quote = ''
-  for (let i = open; i < text.length; i++) {
-    const char = text[i]
-    if (char === '\\') i++
-    else if (quote) {
-      if (char === quote) quote = ''
-    } else if (char === '"' || char === "'") quote = char
-    else if (char === '(' || char === '[') depth++
-    else if ((char === ')' || char === ']') && --depth === 0) return i + 1
-  }
-  return text.length
-}
-
-/** What a compound selector requires of an element. Pseudo-classes require nothing we can check here. */
-function compoundTokens(compound: string): Tokens {
-  const tokens: Tokens = { tags: new Set(), classes: new Set(), ids: new Set(), attrs: new Set() }
-  let i = 0
-  const ident = () => {
-    const start = i
-    while (i < compound.length) {
-      if (compound[i] === '\\') i += 2
-      else if (/[\w\u0080-\uffff-]/.test(compound[i]!)) i++
-      else break
-    }
-    return unescapeCss(compound.slice(start, i))
-  }
-  while (i < compound.length) {
-    const char = compound[i]!
-    if (char === '.' || char === '#') {
-      i++
-      ;(char === '.' ? tokens.classes : tokens.ids).add(ident())
-    } else if (char === '[') {
-      const name = /^\[\s*([\w:-]+)/.exec(compound.slice(i))?.[1]
-      if (name) tokens.attrs.add(name.toLowerCase())
-      i = pastGroup(compound, i)
-    } else if (char === ':') {
-      i += compound[i + 1] === ':' ? 2 : 1
-      ident()
-      if (compound[i] === '(') i = pastGroup(compound, i)
-    } else {
-      const start = i
-      const tag = ident()
-      if (tag) tokens.tags.add(tag.toLowerCase())
-      if (i === start) i++
-    }
+function tokensOfCompound(nodes: SelectorNode[]): Tokens {
+  const tokens = noTokens()
+  for (const node of nodes) {
+    if (node.type === 'tag') tokens.tags.add(node.value.toLowerCase())
+    else if (node.type === 'class') tokens.classes.add(node.value)
+    else if (node.type === 'id') tokens.ids.add(node.value)
+    else if (node.type === 'attribute') tokens.attrs.add(node.attribute.toLowerCase())
   }
   return tokens
 }
 
+/** A complex selector cut at its combinators: `.a > .b c` → `.a`, `.b`, `c`, keeping each
+ *  combinator. None for a selector that does not read as one. */
+function readCompounds(selector: string): Compound[] {
+  let nodes: SelectorNode[]
+  try {
+    nodes = selectorReader.astSync(selector).first?.nodes ?? []
+  } catch {
+    return []
+  }
+  const pieces: Compound[] = []
+  let current: SelectorNode[] = []
+  let combinator = ''
+  const flush = () => {
+    const compound = current.join('').trim()
+    if (compound) pieces.push({ compound, combinator, wanted: tokensOfCompound(current) })
+    current = []
+  }
+  for (const node of nodes) {
+    if (node.type === 'combinator') {
+      flush()
+      combinator = node.value.trim() || ' '
+    } else if (node.type !== 'comment') current.push(node)
+  }
+  flush()
+  return pieces
+}
+
 const within = (names: Set<string>, available: Set<string>) => [...names].every((name) => available.has(name))
 
-function compoundMatches(compound: string, tokens: Tokens): boolean {
-  const wanted = compoundTokens(compound)
+function compoundMatches(wanted: Tokens, tokens: Tokens): boolean {
   return (
     within(wanted.tags, tokens.tags) &&
     within(wanted.classes, tokens.classes) &&
@@ -334,8 +336,7 @@ function compoundMatches(compound: string, tokens: Tokens): boolean {
 /** A compound naming one of the main's elements in a state it is not in yet (`.faq-row[open]`,
  *  `details[open]`, `.card.is-on`): its tag and id are there and so is one of its classes (or,
  *  naming none, its tag or id), and what is missing is a state an element switches into. #517 */
-function compoundInState(compound: string, tokens: Tokens): boolean {
-  const wanted = compoundTokens(compound)
+function compoundInState(wanted: Tokens, tokens: Tokens): boolean {
   if (!within(wanted.tags, tokens.tags) || !within(wanted.ids, tokens.ids)) return false
   if (wanted.classes.size) return [...wanted.classes].some((name) => tokens.classes.has(name))
   return wanted.tags.size + wanted.ids.size > 0
@@ -379,9 +380,9 @@ function scopeSubject(selector: string, scope: string): string {
 function relevantSelector(selector: string, { own, nested, ancestors }: SubtreeTokens): Relevant | null {
   const compounds = compoundsOf(selector)
   if (!compounds.length) return null
-  const isOwn = (index: number) => compoundMatches(compounds[index]!.compound, own)
-  const inState = (index: number) => compoundInState(compounds[index]!.compound, own)
-  const isNested = (index: number) => compoundMatches(compounds[index]!.compound, nested)
+  const isOwn = (index: number) => compoundMatches(compounds[index]!.wanted, own)
+  const inState = (index: number) => compoundInState(compounds[index]!.wanted, own)
+  const isNested = (index: number) => compoundMatches(compounds[index]!.wanted, nested)
   let first = compounds.length - 1
   if (!isOwn(first) && !inState(first)) {
     if (!isNested(first)) return null
@@ -460,24 +461,22 @@ function withoutTheme(compound: string): string {
   return bare || '*'
 }
 
+/** The selector's first compound, up to its first pseudo-class or combinator: a tag, then classes,
+ *  ids and attributes. A name may hold escapes, and a hex escape (`\32 `, Tailwind's leading digit)
+ *  runs to six hex digits and the one space that ends it, which is no descendant combinator. */
+const LEAD_COMPOUND =
+  /^(\*|[a-zA-Z][\w-]*)?((?:[.#](?:[\w\u0080-\uffff-]|\\(?:[0-9a-fA-F]{1,6}[ \t\n\r\f]?|[^\n0-9a-fA-F]))+|\[[^\]]*\])*)/
+
 /** A selector scoped to the instance root: at or below it, its pseudo-classes left in place. */
 function scopeSelector(selector: string, scope: string, prefix = ''): string {
   const where = `:where(${scope})`
-  const lead = /^(\*|[a-zA-Z][\w-]*)?((?:[.#](?:[\w\u0080-\uffff-]|\\.)+|\[[^\]]*\])*)/.exec(selector)?.[0] ?? ''
+  const lead = LEAD_COMPOUND.exec(selector)?.[0] ?? ''
   const before = prefix ? `${prefix} ` : ''
   return `${before}${where} ${selector}, ${before}${lead}${where}${selector.slice(lead.length)}`
 }
 
 function isDocumentSelector(selector: string): boolean {
   return /^(:root|html|body)$/i.test(selector.trim())
-}
-
-function declarationsOf(body: string): { name: string; value: string }[] {
-  return splitTopLevel(body, ';').flatMap((piece) => {
-    const colon = piece.indexOf(':')
-    if (colon <= 0 || piece.includes('{')) return []
-    return [{ name: piece.slice(0, colon).trim(), value: piece.slice(colon + 1).trim() }]
-  })
 }
 
 function walkElements(node: Tree.ParentNode, visit: (el: Element) => void) {
@@ -488,8 +487,6 @@ function walkElements(node: Tree.ParentNode, visit: (el: Element) => void) {
     stack.push(...next.childNodes)
   }
 }
-
-const noTokens = (): Tokens => ({ tags: new Set(), classes: new Set(), ids: new Set(), attrs: new Set() })
 
 /** `isNested` marks the root of a nested instance: it and everything below it are that component's. */
 function addTokens(el: Element, tokens: Tokens) {
@@ -533,8 +530,7 @@ function ancestorsOf(root: Element): Element[] {
  *  main's own elements have, or the main's root tag in an attribute state (`details[open]`). A
  *  rule that is not is a page's, a typo, or a nested component's, never kept on trust. */
 function anchored(selector: string, own: Tokens, rootTag: string): boolean {
-  return compoundsOf(selector).some(({ compound }) => {
-    const wanted = compoundTokens(compound)
+  return compoundsOf(selector).some(({ wanted }) => {
     if ([...wanted.classes].some((name) => own.classes.has(name))) return true
     if ([...wanted.ids].some((id) => own.ids.has(id))) return true
     return wanted.tags.has(rootTag) && wanted.attrs.size > 0 && wanted.classes.size === 0
@@ -563,7 +559,7 @@ export function unmatchedSelectors(sheet: string, root: Element, variantAttrs: s
     for (const node of list) {
       if (node.kind === 'group') visit(node.nodes)
       if (node.kind !== 'rule') continue
-      for (const selector of splitTopLevel(node.selector, ',')) {
+      for (const selector of selectorsOf(node.selector)) {
         if (selector && !isDocumentSelector(selector) && !relevantSelector(selector, tokens)) unmatched.push(selector)
       }
     }
@@ -668,8 +664,8 @@ export function extractComponentCss(
 
   const collectDocumentRules = (list: CssNode[]) => {
     for (const node of list) {
-      if (node.kind !== 'rule' || !splitTopLevel(node.selector, ',').some(isDocumentSelector)) continue
-      for (const { name, value } of declarationsOf(node.body)) {
+      if (node.kind !== 'rule' || !selectorsOf(node.selector).some(isDocumentSelector)) continue
+      for (const { name, value } of node.declarations) {
         if (name.startsWith('--')) customProps.set(name, value)
         else if (INHERITED.has(name.toLowerCase())) inherited.push(`${name}: ${value}`)
       }
@@ -689,7 +685,7 @@ export function extractComponentCss(
         return inner.length ? [`${node.prelude} {\n${inner.join('\n')}\n}`] : []
       }
       if (node.kind === 'atomic') return []
-      const selectors = splitTopLevel(node.selector, ',').flatMap((selector) => {
+      const selectors = selectorsOf(node.selector).flatMap((selector) => {
         if (isDocumentSelector(selector)) return []
         const relevant: Kept | null =
           relevantSelector(selector, tokens) ??

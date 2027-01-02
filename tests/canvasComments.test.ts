@@ -1,3 +1,4 @@
+import { activityOf, saveActivity } from './support/activityLog.ts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Canvas, Frame, ServerMessage } from '../shared/types.ts'
 import type { CanvasEvent } from '../server/events.ts'
@@ -13,6 +14,7 @@ import { isCanvasComment } from '../shared/comments.ts'
 vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
   inheritedAuthors: () => [],
+  readTasks: async () => ({ tasks: [], feedback: [] }),
   refreshAssetRefs: () => {},
   saveFrame: () => {},
   saveFrameNow: async () => {},
@@ -23,7 +25,9 @@ vi.mock('../server/db/persist.ts', () => ({
   saveNewComment: async () => {},
   findCommentRow: async () => undefined,
   loadCommentThread: async () => [],
-  saveActivity: () => {},
+  readComments: async () => [],
+  hasOpenAgentComments: async () => false,
+  saveActivity: (...args: Parameters<typeof saveActivity>) => saveActivity(...args),
   saveDecision: () => {},
   saveProposal: () => {},
 }))
@@ -69,18 +73,17 @@ const broadcast = vi.fn<(canvasId: string, msg: ServerMessage) => void>()
 let unsubscribe = () => {}
 const seen: CanvasEvent[] = []
 
-beforeEach(() => {
+beforeEach(async () => {
   broadcast.mockClear()
   seen.length = 0
   actions.wire(broadcast, () => {})
   actions.hydrateLogs({
     tasks: new Map(),
     feedback: new Map(),
-    comments: new Map([[CANVAS.id, []]]),
-    activity: new Map([[CANVAS.id, []]]),
     decisions: new Map([[CANVAS.id, []]]),
     proposals: new Map(),
   })
+  actions.setComments(CANVAS.id, [])
   vi.spyOn(store, 'getCanvas').mockImplementation((id) => (id === CANVAS.id ? CANVAS : undefined))
   vi.spyOn(store, 'getFrame').mockImplementation((id) => CANVAS.frames.find((f) => f.id === id))
   /* a comment stamps its element's id into the frame: apply it to the fixture */
@@ -91,7 +94,7 @@ beforeEach(() => {
   unsubscribe = events.onCanvasEvent((_id, event) => void seen.push(event))
 })
 
-afterEach(() => {
+afterEach(async () => {
   unsubscribe()
   vi.restoreAllMocks()
 })
@@ -105,13 +108,13 @@ describe('addCanvasComment', () => {
     expect(c).toMatchObject({ canvasId: 'c1', pageId: 'p1', x: 820, y: 240, snippet: '', from: 'alice' })
     expect(c.frameId).toBeUndefined()
     expect(isCanvasComment(c)).toBe(true)
-    expect(actions.getComments(CANVAS.id)).toEqual([c])
+    expect(await actions.comments(CANVAS.id)).toEqual([c])
   })
 
   it('reaches the room and the activity feed, and the event bus without a frame', async () => {
     const c = (await place())!
     expect(broadcast).toHaveBeenCalledWith('c1', { type: 'comment', comment: c })
-    expect(actions.getActivity(CANVAS.id)[0]?.message).toBe('commented on the canvas: “Move the pricing closer”')
+    expect(activityOf(CANVAS.id)[0]?.message).toBe('commented on the canvas: “Move the pricing closer”')
     expect(seen).toEqual([{ type: 'comment.created', comment: c, frame: undefined, actorKind: 'user' }])
   })
 
@@ -123,7 +126,7 @@ describe('addCanvasComment', () => {
       await actions.addCanvasComment('c1', { pageId: 'p1', x: 0, y: Infinity, text: 'hi' }, 'alice'),
     ).toBeUndefined()
     expect(await actions.addCanvasComment('c1', { pageId: 'p1', x: 0, y: 0, text: '   ' }, 'alice')).toBeUndefined()
-    expect(actions.getComments(CANVAS.id)).toEqual([])
+    expect(await actions.comments(CANVAS.id)).toEqual([])
     expect(broadcast).not.toHaveBeenCalled()
   })
 
@@ -131,7 +134,7 @@ describe('addCanvasComment', () => {
     const c = (await place(`@${DEFAULT_ROLE_ID} add a testimonial strip here`))!
     expect(c.forAgent).toBe(true)
     expect(c.targetAgent).toBe(AGENT)
-    expect(actions.pendingWorkAgents(CANVAS.id)).toEqual([AGENT])
+    expect(await actions.pendingWorkAgents(CANVAS.id)).toEqual([AGENT])
     expect(actions.takeAgentCommentsFor(CANVAS.id, AGENT, 'alice').map((x) => x.id)).toEqual([c.id])
   })
 })
@@ -144,7 +147,7 @@ describe('threads on a canvas comment', () => {
     expect(reply).toMatchObject({ parentId: root.id, pageId: 'p1', x: 820, y: 240, snippet: '' })
     expect(reply.frameId).toBeUndefined()
     expect(actions.commentThread(reply).map((c) => c.text)).toEqual(['Move the pricing closer', 'Agreed'])
-    expect(actions.getActivity(CANVAS.id)[0]?.message).toBe('replied to a comment on the canvas: “Agreed”')
+    expect(activityOf(CANVAS.id)[0]?.message).toBe('replied to a comment on the canvas: “Agreed”')
   })
 
   it('resolves like any thread and reports the resolution without a frame', async () => {
@@ -152,7 +155,7 @@ describe('threads on a canvas comment', () => {
     await actions.replyToComment(root.id, 'On it', AGENT, 'alice', 'agent')
     seen.length = 0
     await actions.resolveComment(root.id, AGENT)
-    expect(actions.getComments(CANVAS.id).every((c) => c.resolvedAt)).toBe(true)
+    expect((await actions.comments(CANVAS.id)).every((c) => c.resolvedAt)).toBe(true)
     expect(await actions.openThread(root.id)).toBeUndefined()
     expect(seen.at(-1)).toMatchObject({ type: 'comment.resolved', frame: undefined, by: AGENT })
     /* an @agent instruction that got carried out is a decision, frame or not */
@@ -207,7 +210,7 @@ describe('where a canvas comment leads', () => {
     expect(input).toEqual({ name: 'FAQ', width: 800, height: 500, html: '<html></html>', pageId: 'p2', x: 340, y: 200 })
   })
 
-  it('moves a new frame down past anything beside the pin it would overlap', () => {
+  it('moves a new frame down past anything beside the pin it would overlap', async () => {
     /* right of the Hero (0..640 × 0..480): the first clear step below it */
     const underHero = placeBeside({ x: 100, y: 100 }, { width: 800, height: 500 }, [HERO, PRICING])
     expect(underHero.x).toBe(140)

@@ -129,4 +129,18 @@ export const auth = {
   cliConnectCodeBody: 'It works once, for two minutes, and only in the terminal that asked for it.',
   cliConnectFailed: 'Could not connect the CLI. Run doop login again.',
   cliConnectBadLink: 'This link is incomplete or not from the doop CLI. Run doop login again.',
+  /* `doop login --device` (src/pages/CliDevice.tsx) */
+  cliDeviceEnterBody: 'Enter the code your terminal shows after doop login --device.',
+  cliDeviceCodeLabel: 'Code',
+  cliDeviceContinue: 'Continue',
+  cliDeviceConfirmBody:
+    'The doop CLI on {name} will open your canvases and design on them, as {email}. Only continue if your own terminal shows {code}. You can disconnect it any time in Settings → Connect AI.',
+  cliDeviceDeny: 'Cancel sign-in',
+  cliDeviceApprovedTitle: 'The CLI is connected.',
+  cliDeviceApprovedBody: 'The doop CLI on {name} finishes signing in by itself. You can close this tab.',
+  cliDeviceDeniedTitle: 'Sign-in cancelled.',
+  cliDeviceDeniedBody: 'The CLI was not connected. You can close this tab.',
+  cliDeviceUnknown:
+    'No sign-in is waiting for that code. Check it against your terminal, or run doop login --device again.',
+  cliDeviceTooMany: 'Too many codes that did not match. Wait a few minutes and try again.',
 } as const

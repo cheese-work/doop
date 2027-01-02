@@ -33,9 +33,7 @@ export async function linearQuery<T>(
     .object({
       data: z.unknown().optional(),
       errors: z
-        .array(
-          z.object({ extensions: z.object({ code: z.string().optional() }).passthrough().optional() }).passthrough(),
-        )
+        .array(z.object({ extensions: z.object({ code: z.string().optional() }).loose().optional() }).loose())
         .optional(),
     })
     .safeParse(body)

@@ -13,8 +13,13 @@ import { Client, startServer, type Server } from './harness.ts'
 
 vi.mock('../server/db/persist.ts', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>()
-  return { ...Object.fromEntries(Object.keys(actual).map((key) => [key, () => {}])), inheritedAuthors: () => [] }
+  return {
+    ...Object.fromEntries(Object.keys(actual).map((key) => [key, () => {}])),
+    inheritedAuthors: () => [],
+    readTasks: async () => ({ tasks: [], feedback: [] }),
+  }
 })
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/resident.ts', () => ({ onFeedback: () => {} }))
 vi.mock('../server/distill.ts', () => ({ onDecision: () => {} }))
 

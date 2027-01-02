@@ -23,6 +23,7 @@ let refusePull = true
 let server: Server
 let github: HttpServer
 let owner: Client
+let canvasUrl: string
 let saveUrl: string
 let differentFrameUrl: string
 const writes: { path: string; credential: string | undefined; body: unknown }[] = []
@@ -98,6 +99,7 @@ beforeAll(async () => {
   owner = await new Client(server).signUp('compose-save@test.dev', 'Owner')
   const { id } = await (await owner.post('/api/canvases', { name: 'Compose' })).json()
   const root = `/api/canvases/${id}`
+  canvasUrl = root
   const { url: authorize } = await (await owner.post(root + '/github/app/start')).json()
   const state = new URL(authorize).searchParams.get('state')!
   const callback = await owner.get('/api/github/app/setup?' + new URLSearchParams({ state, code: 'fixture' }))
@@ -119,6 +121,18 @@ beforeAll(async () => {
 afterAll(async () => {
   await server?.stop()
   github?.close()
+})
+
+it('requires durable canvas membership even with an edit link', async () => {
+  const visitor = await new Client(server).signUp('compose-visitor@test.dev', 'Visitor')
+  expect((await owner.patch(canvasUrl, { linkAccess: 'edit' })).status).toBe(200)
+  try {
+    const denied = await visitor.post(saveUrl, input)
+    expect(denied.status).toBe(403)
+    expect(await denied.json()).toEqual({ error: 'saving requires a signed-in canvas member' })
+  } finally {
+    expect((await owner.patch(canvasUrl, { linkAccess: 'none' })).status).toBe(200)
+  }
 })
 
 it('previews the repository bytes, rejects stale or changed approvals, and retries a draft PR as the GitHub user', async () => {

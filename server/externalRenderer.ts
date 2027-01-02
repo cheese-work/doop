@@ -465,7 +465,7 @@ export function createExternalRendererRouter(): express.Router {
     }
 
     const userId = req.user?.id
-    const allowed = access === 'read' ? canAccessCanvas(userId, canvas) : canEditCanvas(userId, canvas)
+    const allowed = await (access === 'read' ? canAccessCanvas(userId, canvas) : canEditCanvas(userId, canvas))
     if (!allowed) {
       res.status(403).json({
         error:

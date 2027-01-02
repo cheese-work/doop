@@ -27,6 +27,7 @@
         .adopted { position: absolute; left: 200px; top: 100px; width: 100px; height: 100px }
         .picked { position: absolute; left: 100px; top: 0; width: 100px; height: 100px; display: block }
         .blobbed { position: absolute; left: 0; top: 200px; width: 100px; height: 100px; display: block }
+        .chained { position: absolute; left: 200px; top: 200px; width: 100px; height: 100px; display: block }
       </style></head><body><img class="picked" srcset="/tests/fixtures/raster/blue.svg 1x"><script>
         document.body.appendChild(Object.assign(document.createElement('div'), { className: 'made' }))
         var chart = Object.assign(document.createElement('canvas'), { className: 'chart', width: 10, height: 10 })
@@ -36,10 +37,16 @@
         document.adoptedStyleSheets = document.adoptedStyleSheets.concat(sheet)
         document.body.appendChild(Object.assign(document.createElement('div'), { className: 'adopted' }))
         var blob = new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="rgb(0,128,128)"/></svg>'], { type: 'image/svg+xml' })
-        document.body.appendChild(Object.assign(document.createElement('img'), { className: 'blobbed', src: URL.createObjectURL(blob) }))
+        var blobbed = Object.assign(document.createElement('img'), { className: 'blobbed', src: URL.createObjectURL(blob) })
+        /* an image that only exists once another has loaded */
+        blobbed.addEventListener('load', function () {
+          var next = new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="rgb(128,128,0)"/></svg>'], { type: 'image/svg+xml' })
+          document.body.appendChild(Object.assign(document.createElement('img'), { className: 'chained', src: URL.createObjectURL(next) }))
+        })
+        document.body.appendChild(blobbed)
       </scr` + `ipt></body></html>`
 
-      /* mount the runtime the way FrameView does and hand it the document */
+      /* mount the runtime the way FrameView does */
       async function mountLive() {
         const iframe = document.createElement('iframe')
         iframe.sandbox = 'allow-scripts'
@@ -56,32 +63,16 @@
         document.body.appendChild(iframe)
         await ready
         registerFrameWindow('live', iframe.contentWindow)
-        await requestFrame('live', 'doop:html', { html: LIVE_HTML })
-        /* until the script has run AND the srcset image has a picked source:
-           currentSrc stays empty until the browser resolves srcset, a beat
-           after the script on a slow runner, and the snapshot then carries
-           no src for it, so the export (rightly) paints nothing there */
-        for (let i = 0; i < 50; i++) {
-          const reply = await requestFrame('live', 'doop:snapshot', {})
-          if (reply?.html?.includes('class="made"') && /class="picked"[^>]*src="[^"]*blue\.svg"/.test(reply.html))
-            return
-          await new Promise((r) => setTimeout(r, 50))
-        }
-        throw new Error('the runtime never ran the script, or never picked the srcset image')
       }
 
-      window.render = async ({ scale = 1, type = 'png', html = HTML, live = false, clip } = {}) => {
-        if (live) await mountLive()
-        const frame = {
-          id: live ? 'live' : 'raster',
-          canvasId: 'c',
-          name: 'Raster',
-          x: 0,
-          y: 0,
-          width: 300,
-          height: 300,
-          html,
-        }
+      /* hand the runtime the document. Its answer comes once the script in it
+         has run; the images are then still on their way, which is the
+         export's to wait for, not the test's */
+      const showLive = () => requestFrame('live', 'doop:html', { html: LIVE_HTML })
+
+      const frameOf = (id, html) => ({ id, canvasId: 'c', name: 'Raster', x: 0, y: 0, width: 300, height: 300, html })
+
+      async function draw(frame, { scale = 1, type = 'png', clip } = {}) {
         const blob = await rasterizeFrame(frame, { scale, type, clip })
         const bitmap = await createImageBitmap(blob)
         const canvas = document.createElement('canvas')
@@ -103,7 +94,37 @@
           adopted: at(250 * scale, 150 * scale),
           picked: at(150 * scale, 50 * scale),
           blobbed: at(50 * scale, 250 * scale),
+          chained: at(250 * scale, 250 * scale),
         }
+      }
+
+      window.render = async ({ html = HTML, live = false, ...opts } = {}) => {
+        if (!live) return draw(frameOf('raster', html), opts)
+        await mountLive()
+        await showLive()
+        return draw(frameOf('live', html), opts)
+      }
+
+      /* the export asked for in the same breath as the document arrives: the
+         runtime takes the two messages one after the other, so no image the
+         document's script made can have loaded in between */
+      window.renderLiveAtOnce = async () => {
+        await mountLive()
+        void showLive()
+        return draw(frameOf('live', ''))
+      }
+
+      /* the same in steps, for a test that holds an image back: the document
+         first, then an export left running in `liveRender`. This one answers
+         once the runtime has been asked for its snapshot: it takes messages
+         in order, so an answer to a question put after that one says so */
+      window.showLive = async () => {
+        await mountLive()
+        await showLive()
+      }
+      window.startLiveRender = async () => {
+        window.liveRender = draw(frameOf('live', ''))
+        await requestFrame('live', 'doop:select', { selector: 'body' })
       }
 
       /* the SVG file's text, for a test that opens it as a page */

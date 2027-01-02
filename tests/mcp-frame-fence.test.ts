@@ -11,6 +11,7 @@ vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
   inheritedAuthors: () => [],
   saveTask: () => {},
+  readTasks: async () => ({ tasks: [], feedback: [] }),
   saveFeedback: () => {},
   saveComment: () => {},
   saveActivity: () => {},
@@ -19,6 +20,7 @@ vi.mock('../server/db/persist.ts', () => ({
   saveFrame: () => {},
 }))
 vi.mock('../server/resident.ts', () => ({ onFeedback: () => {} }))
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/distill.ts', () => ({ onDecision: () => {} }))
 
 const CANVAS: Canvas = {
@@ -81,7 +83,7 @@ beforeEach(() => {
   vi.spyOn(store, 'getCanvas').mockImplementation((id: string) => (id === CANVAS.id ? CANVAS : undefined))
   vi.spyOn(store, 'getFrame').mockImplementation((id: string) => (id === frame.id ? frame : undefined))
   vi.spyOn(actions, 'heartbeatAgent').mockImplementation(() => {})
-  vi.spyOn(actions, 'takeFeedbackFor').mockReturnValue([])
+  vi.spyOn(actions, 'takeFeedbackFor').mockResolvedValue([])
   /* like the store: a write moves updatedAt forward */
   updateFrame = vi.spyOn(actions, 'updateFrame').mockImplementation((_id, patch) => {
     frame = { ...frame, ...patch, updatedAt: frame.updatedAt + 1 }

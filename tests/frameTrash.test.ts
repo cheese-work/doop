@@ -29,6 +29,7 @@ vi.mock('../server/db/persist.ts', async (importOriginal) => {
   }
 })
 vi.mock('../server/resident.ts', () => ({ onFeedback: () => {} }))
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/distill.ts', () => ({ onDecision: () => {} }))
 
 const OWNER = 'owner-1'

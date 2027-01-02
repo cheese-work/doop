@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { request, type IncomingHttpHeaders } from 'node:http'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { authorizeResumePath } from '../shared/signInPath.ts'
 import { Client, startServer, type Server } from './harness.ts'
 
 /* One instance, two names: BETTER_AUTH_URL may be a private (tailnet) host while
@@ -56,13 +57,13 @@ describe('MCP OAuth discovery on a second trusted origin', () => {
     const doc = await getAs(PUBLIC_ORIGIN, '/.well-known/oauth-protected-resource/mcp')
     expect(doc.resource).toBe(`${PUBLIC_ORIGIN}/mcp`)
     expect(doc.authorization_servers).toEqual([PUBLIC_ORIGIN])
-    expect(doc.jwks_uri).toBe(`${PUBLIC_ORIGIN}/api/auth/mcp/jwks`)
+    expect(doc.jwks_uri).toBe(`${PUBLIC_ORIGIN}/api/auth/jwks`)
   })
 
   it('keeps the canonical origin for itself', async () => {
     const doc = await getAs(null, AUTH_SERVER_PATHS[0]!)
     expect(doc.issuer).toBe(server.base)
-    expect(doc.token_endpoint).toBe(`${server.base}/api/auth/mcp/token`)
+    expect(doc.token_endpoint).toBe(`${server.base}/api/auth/oauth2/token`)
   })
 
   it('never echoes an origin the instance does not list', async () => {
@@ -109,14 +110,23 @@ describe('MCP OAuth discovery on a second trusted origin', () => {
       body: JSON.stringify({ email, password: 'password12345' }),
     })
     expect(signIn.status).toBe(200)
-    const consent = new URL((JSON.parse(signIn.body) as { url: string }).url, PUBLIC_ORIGIN)
+    /* v0.18 resumes the signed request explicitly after sign-in, as AuthPage does. */
+    const resumed = await send(
+      PUBLIC_ORIGIN,
+      authorizeResumePath(new URL(authorize.headers.location!, PUBLIC_ORIGIN).search),
+      {
+        headers: { Cookie: jar(signIn.headers), 'Sec-Fetch-Mode': 'navigate' },
+      },
+    )
+    expect(resumed.status).toBe(302)
+    const consent = new URL(resumed.headers.location!, PUBLIC_ORIGIN)
     expect(consent.origin).toBe(PUBLIC_ORIGIN)
     expect(consent.pathname).toBe('/oauth/consent')
 
-    const approved = await send(PUBLIC_ORIGIN, `/api/mcp-consent/${consent.searchParams.get('consent_code')}`, {
+    const approved = await send(PUBLIC_ORIGIN, '/api/mcp-consent', {
       method: 'POST',
       headers: { ...json, Origin: PUBLIC_ORIGIN, Cookie: jar(signIn.headers) },
-      body: JSON.stringify({ accept: true }),
+      body: JSON.stringify({ accept: true, oauth_query: consent.search.slice(1) }),
     })
     const callback = new URL((JSON.parse(approved.body) as { redirectURI: string }).redirectURI)
     const token = await send(PUBLIC_ORIGIN, path('token_endpoint'), {

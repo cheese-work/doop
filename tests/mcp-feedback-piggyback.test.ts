@@ -11,6 +11,7 @@ vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
   inheritedAuthors: () => [],
   saveTask: () => {},
+  readTasks: async () => ({ tasks: [], feedback: [] }),
   saveFeedback: () => {},
   saveComment: () => {},
   saveActivity: () => {},
@@ -19,6 +20,7 @@ vi.mock('../server/db/persist.ts', () => ({
   saveFrame: () => {},
 }))
 vi.mock('../server/resident.ts', () => ({ onFeedback: () => {} }))
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/distill.ts', () => ({ onDecision: () => {} }))
 
 const CANVAS: Canvas = {
@@ -84,7 +86,7 @@ beforeEach(() => {
   vi.spyOn(store, 'getFrame').mockImplementation((id: string) => (id === FRAME.id ? FRAME : undefined))
   vi.spyOn(actions, 'heartbeatAgent').mockImplementation(() => {})
   vi.spyOn(actions, 'updateFrame').mockImplementation(() => FRAME)
-  takeFeedback = vi.spyOn(actions, 'takeFeedbackFor').mockReturnValue([FEEDBACK])
+  takeFeedback = vi.spyOn(actions, 'takeFeedbackFor').mockResolvedValue([FEEDBACK])
 })
 
 afterEach(() => {

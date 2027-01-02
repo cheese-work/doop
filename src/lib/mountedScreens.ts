@@ -1,6 +1,6 @@
 /**
  * Insert Mounted Screen (CHE-12926): the published `<app> / <branch>` mounts the server proxies at
- * `/api/mounts/apps/index.json`, and the frame a pick puts on the canvas. The frame is the same neutral mount
+ * `GET /api/mounts/apps/index.json`, and the frame a pick puts on the canvas. The frame is the same neutral mount
  * document the MCP `upsert_mount_frame` writes, so a designer and an agent produce identical frames.
  */
 import {

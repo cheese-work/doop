@@ -28,6 +28,7 @@ vi.mock('../server/db/persist.ts', () => ({
     writes.push(`comment:${c.id}`)
   },
   findCommentRow: async (id: string) => mocks.stored.get(id),
+  readCommentCanvas: async (id: string) => (mocks.stored.get(id) as ElementComment | undefined)?.canvasId,
   saveActivity: () => {},
   saveDecision: () => {},
   saveProposal: () => {},
@@ -78,7 +79,7 @@ const comment = (id: string, frameId: string, extra: Partial<ElementComment> = {
 let canvas: Canvas
 const broadcast = vi.fn()
 
-beforeEach(() => {
+beforeEach(async () => {
   writes.length = 0
   mocks.frameFails = false
   mocks.duringFrameWrite = undefined
@@ -98,23 +99,17 @@ beforeEach(() => {
   actions.hydrateLogs({
     tasks: new Map(),
     feedback: new Map(),
-    comments: new Map([
-      [
-        'c1',
-        [
-          comment('k1', 'f1'),
-          comment('k2', 'f1'),
-          comment('k3', 'f1'),
-          comment('k4', 'f2'),
-          comment('k5', 'f2', { parentId: 'k4' }),
-          comment('gone', 'f9'),
-        ],
-      ],
-    ]),
-    activity: new Map(),
     decisions: new Map(),
     proposals: new Map(),
   })
+  actions.setComments('c1', [
+    comment('k1', 'f1'),
+    comment('k2', 'f1'),
+    comment('k3', 'f1'),
+    comment('k4', 'f2'),
+    comment('k5', 'f2', { parentId: 'k4' }),
+    comment('gone', 'f9'),
+  ])
 })
 
 describe('backfillElementIds', () => {
@@ -209,7 +204,7 @@ describe('backfillElementIds', () => {
     expect(counts).toEqual({ stamped: 1, lost: 0, failed: 0 })
     expect(writes).toEqual(['frame:f1', 'comment:old'])
     expect(old.elementId).toMatch(/^[a-z0-9]{6}$/)
-    expect(actions.getComments('c1').some((c) => c.id === 'old')).toBe(false)
+    expect((await actions.comments('c1')).some((c) => c.id === 'old')).toBe(false)
     expect(broadcast).not.toHaveBeenCalledWith('c1', expect.objectContaining({ type: 'comment', comment: old }))
   })
 

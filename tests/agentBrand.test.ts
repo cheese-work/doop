@@ -23,13 +23,20 @@ describe('agentBrandOf', () => {
     ['opencode', 'opencode'],
     ['pi', 'pi'],
     ['pi-mcp-doop', 'pi'],
+    ['vibe', 'mistral'],
+    ['Mistral Vibe (doop)', 'mistral'],
+    ['mistral-vibe', 'mistral'],
+    ['chat.mistral.ai', 'mistral'],
   ] as const)('reads %s as %s', (client, brand) => {
     expect(agentBrandOf(client)).toBe(brand)
   })
 
-  it.each(['mcp', 'rmcp', 'api-client', 'pipeline', 'ngrok', 'Bau', 'Doop', ''])('places %s nowhere', (client) => {
-    expect(agentBrandOf(client)).toBeUndefined()
-  })
+  it.each(['mcp', 'rmcp', 'api-client', 'pipeline', 'ngrok', 'Bau', 'Doop', '', 'vibecoder', 'providence'])(
+    'places %s nowhere',
+    (client) => {
+      expect(agentBrandOf(client)).toBeUndefined()
+    },
+  )
 })
 
 describe('resolveAgentBrand', () => {

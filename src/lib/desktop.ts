@@ -22,6 +22,7 @@ import {
 import { isDesktopShell } from './shell'
 import { initWindowFrame } from './windowFrame'
 import { codexSetupTarget } from './codexConnection'
+import { vibeSetupTarget } from './vibeConnection'
 import { forgetPendingConnect, isPendingConnect, parseDesktopConnectLink } from './desktopConnect'
 import { safeRelativeTarget } from './safeTarget'
 import { NO_CANVAS, isViewCommand, runViewCommand, syncViewMenu } from './viewMenu'
@@ -372,7 +373,7 @@ async function completeDesktopConnect(urls: readonly string[]) {
 }
 
 async function handleDesktopLinks(urls: readonly string[]) {
-  const setup = urls.map(codexSetupTarget).find((target) => target !== null)
+  const setup = urls.map((url) => codexSetupTarget(url) ?? vibeSetupTarget(url)).find((target) => target !== null)
   if (setup) navigate(setup)
   await completeBrowserSignIn(urls)
   await completeDesktopConnect(urls)

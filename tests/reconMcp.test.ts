@@ -25,9 +25,11 @@ vi.mock('../server/db/persist.ts', () => {
     savePageCopy: noop,
     saveReference: noop,
     saveTask: noop,
+    readTasks: async () => ({ tasks: [], feedback: [] }),
   }
 })
 vi.mock('../server/resident.ts', () => ({ onFeedback: () => {} }))
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
 
 import * as actions from '../server/actions.ts'
 import { buildMcpServer } from '../server/mcp.ts'

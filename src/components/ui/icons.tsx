@@ -134,6 +134,7 @@ import {
   Unplug,
   User,
   Users,
+  UsersRound,
   Bot,
   Workflow,
   Server,
@@ -329,6 +330,8 @@ export const GridIcon = icon(LayoutGrid)
 export const ListIcon = icon(Menu)
 export const UserIcon = icon(User)
 export const UsersIcon = icon(Users)
+/** a user group: a named set of a workspace's members */
+export const GroupIcon = icon(UsersRound)
 export const BotIcon = icon(Bot)
 export const ClockIcon = icon(Clock)
 /** a prototype interaction's delay */
@@ -417,6 +420,7 @@ export const HotspotIcon = icon(SquareMousePointer)
 export const MessageSquareIcon = icon(MessageSquare)
 /** draft a page: a page skeleton */
 export const LayoutTemplateIcon = icon(LayoutTemplate)
+/** image crop mode */
 
 /* the plan and upgrade surfaces */
 export const RocketIcon = icon(Rocket)

@@ -22,7 +22,7 @@ blitz-traits = { git = "https://github.com/kgoedecke/blitz", rev = "35a984ff9958
 # Same parley revision as the pinned Blitz commit, for one shared font context.
 parley = { git = "https://github.com/linebender/parley", rev = "718dcb721941fd8e72128833122d31f5a4e80504", default-features = false, features = ["std", "system"] }
 anyrender = "0.14"
-anyrender_vello_cpu = { version = "0.18", features = ["multithreading"], optional = true }
+anyrender_vello_cpu = { version = "0.19", features = ["multithreading"], optional = true }
 # Skia paints filter, backdrop-filter and drop-shadow, which the Vello CPU backend skips.
 anyrender_skia = { version = "0.12", optional = true }
 skia-safe = { version = "0.153", optional = true }

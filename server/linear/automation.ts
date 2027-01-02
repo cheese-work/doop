@@ -42,7 +42,7 @@ export async function createAutomationIssue(step: LinearStep, ownerId: string, c
       z.object({
         issueCreate: z.object({
           success: z.boolean(),
-          issue: z.object({ identifier: z.string(), url: z.string().url() }).nullable(),
+          issue: z.object({ identifier: z.string(), url: z.url() }).nullable(),
         }),
       }),
     )

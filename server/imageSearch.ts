@@ -1,7 +1,7 @@
 import { env } from './env.ts'
 import { createAsset, fetchRemote } from './assets.ts'
 import { readImage } from './icoImage.ts'
-import { ICONIFY_ENDPOINT, iconUrl } from './iconProxy.ts'
+import { iconifyFetch, iconUrl } from './iconProxy.ts'
 import { photoUrl } from './photoProxy.ts'
 /**
  * Image sourcing for design agents: stock photo search (Pexels) and icon /
@@ -101,20 +101,41 @@ export interface IconResult {
   svg_url: string
 }
 
+/* agents ask the same few things all day ("arrow", "check", "github"): an answer holds for an hour */
+const ICON_SEARCH_TTL_MS = 60 * 60_000
+const ICON_SEARCH_CACHE_LIMIT = 2000
+const iconSearches = new Map<string, { at: number; ids: string[] }>()
+
+/** Iconify ids matching a query, from the cache or the API; the cache keeps insertion order as recency. */
+async function iconIds(params: URLSearchParams): Promise<string[]> {
+  const key = params.toString()
+  const hit = iconSearches.get(key)
+  if (hit && Date.now() - hit.at < ICON_SEARCH_TTL_MS) {
+    iconSearches.delete(key)
+    iconSearches.set(key, hit)
+    return hit.ids
+  }
+  const res = await iconifyFetch(`/search?${key}`, FETCH_TIMEOUT_MS)
+  if (res.status === 429) throw new Error('icon search is busy right now: wait a few seconds and search again')
+  if (!res.ok) throw new Error(`icon search failed: HTTP ${res.status}`)
+  const ids = ((await res.json()) as { icons?: string[] }).icons ?? []
+  iconSearches.delete(key)
+  iconSearches.set(key, { at: Date.now(), ids })
+  if (iconSearches.size > ICON_SEARCH_CACHE_LIMIT) iconSearches.delete(iconSearches.keys().next().value!)
+  return ids
+}
+
 export async function searchIcons(
   query: string,
   opts: { logos?: boolean; limit?: number } = {},
 ): Promise<IconResult[]> {
   const limit = Math.max(1, Math.min(opts.limit ?? 24, 48))
-  const params = new URLSearchParams({ query, limit: String(Math.max(limit, 32)) })
+  /* always ask for at least 32, so every limit up to it shares one cached answer */
+  const params = new URLSearchParams({ query: query.trim().toLowerCase(), limit: String(Math.max(limit, 32)) })
   /* the logos + simple-icons collections are the brand marks */
   if (opts.logos) params.set('prefixes', 'logos,simple-icons')
-  const res = await fetch(`${ICONIFY_ENDPOINT}/search?${params}`, {
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-  })
-  if (!res.ok) throw new Error(`icon search failed: HTTP ${res.status}`)
-  const body = (await res.json()) as { icons?: string[] }
-  return (body.icons ?? []).slice(0, limit).map((id) => {
+  const ids = await iconIds(params)
+  return ids.slice(0, limit).map((id) => {
     const [prefix, name] = id.split(':')
     return { id, svg_url: iconUrl(prefix!, name!) }
   })

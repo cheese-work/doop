@@ -90,7 +90,7 @@ async function anthropicModels(apiKey: string, signal: AbortSignal): Promise<Mod
     .map(({ createdAt: _createdAt, ...model }) => model)
 }
 
-const openaiPage = z.object({ data: z.array(z.object({ id: z.string(), created: z.number() }).passthrough()) })
+const openaiPage = z.object({ data: z.array(z.object({ id: z.string(), created: z.number() }).loose()) })
 
 /** The reasoning GPT and o-series families, newest first. `/v1/models` says
  *  nothing about capabilities, so the family filter stands in; every model it
@@ -114,7 +114,7 @@ const geminiPage = z.object({
         supportedGenerationMethods: z.array(z.string()).default([]),
         outputTokenLimit: z.number().optional(),
       })
-      .passthrough(),
+      .loose(),
   ),
   nextPageToken: z.string().optional(),
 })
@@ -150,7 +150,7 @@ const codexPage = z.object({
         visibility: z.string().optional(),
         input_modalities: z.array(z.string()).default([]),
       })
-      .passthrough(),
+      .loose(),
   ),
 })
 

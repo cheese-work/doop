@@ -20,7 +20,7 @@ async function canView(req: Request, canvasId: string): Promise<boolean> {
   })
   const canvas = store.getCanvas(canvasId)
   if (!session || !canvas) return false
-  return !!canvasRole(session.user.id, canvas)
+  return (await canvasRole(session.user.id, canvas)) !== null
 }
 
 export async function createFc001Overview(file: string) {
