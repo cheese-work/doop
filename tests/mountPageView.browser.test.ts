@@ -168,10 +168,7 @@ describe.skipIf(!findBrowserPath())('shared mounted page views', () => {
       },
     ])
     await page.waitForSelector('iframe[data-mount-frame="Home"]')
-    await page
-      .locator('[role="tab"]')
-      .filter((el) => el.textContent?.startsWith('Comments') === true)
-      .click()
+    await page.locator('[role="tab"][data-slot="panel-icon-tab"][title^="Comments"]').click()
     await page.locator('[role="tabpanel"] button[aria-label="Open Small phone 320 · French"]').click()
     expect(new URL(page.url()).searchParams.get('view')).toBe('320.fr')
     await page.waitForSelector('iframe[data-mount-frame="Home"][src*="view=320.fr"]')
