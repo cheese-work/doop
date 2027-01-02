@@ -11,7 +11,7 @@ import { DEFAULT_COMPILE_TOOL_NAME, extraCompileToolNames, registerMountCompileT
 import { registerMountFormatTool } from './mountFormat.ts'
 import { registerMountSwitchTool } from './mountSwitchTool.ts'
 import { mountNames, mountRef } from '../shared/mountSwitch.ts'
-import { findBranchPage, samePageMount } from '../shared/mountPages.ts'
+import { findBranchPage, pageMount, samePageMount } from '../shared/mountPages.ts'
 import { transaction } from './journal.ts'
 import { frameSource, withPageSources, withRepositories } from './mountSource.ts'
 import { mountCopyWarning } from './mountCopy.ts'
@@ -25,6 +25,7 @@ import {
   ARCHIVE_PAGE_ID,
   canvasPages,
   defaultWritePageId,
+  framePageId,
   MAX_CANVAS_NAME,
   MAX_PAGE_NAME,
   pageFrames,
@@ -2545,13 +2546,27 @@ export function buildMcpServer(
       } else {
         const current = store.getFrame(frameId)
         if (!current || current.canvasId !== canvasId) return err(`no frame ${frameId} on canvas ${canvasId}`)
-        const destination = canvasPages(canvas).find((page) => page.id === (pageId ?? current.pageId))
-        const source = destination?.mount
+        const destinationId = pageId ?? framePageId(canvas, current)
+        let writable = canvas
+        let destination = canvasPages(writable).find((page) => page.id === destinationId)
+        if (names && destination && !destination.mount) {
+          await store.loadPages(canvasId, [destinationId])
+          const refreshed = canvasFor(canvasId, 'edit')
+          if (!refreshed) return noCanvas(canvasId)
+          const latest = store.getFrame(frameId)
+          if (!latest || latest.canvasId !== canvasId) return noFrame(frameId)
+          if (pageId === undefined && framePageId(refreshed, latest) !== destinationId) {
+            return err('The frame moved while loading its page. Retry the update.')
+          }
+          writable = refreshed
+          destination = canvasPages(writable).find((page) => page.id === destinationId)
+        }
+        const source = names && destination ? pageMount(writable, destination) : undefined
         if (source && names && !samePageMount(source, names)) {
-          return err(`This page records ${source.app} / ${source.branch}. Use its source or choose another page.`)
+          return err(`This page uses ${source.app} / ${source.branch}. Use its source or choose another page.`)
         }
         try {
-          const moved = updateFrameMeta(canvas, frameId, { name: title, pageId, x, y, width, height }, actor)
+          const moved = updateFrameMeta(writable, frameId, { name: title, pageId, x, y, width, height }, actor)
           if (!moved.ok) return err(moved.error)
           frame = actions.updateFrame(frameId, { html: built.html }, actor, { replace: true })
         } catch (e) {
