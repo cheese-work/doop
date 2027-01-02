@@ -152,7 +152,11 @@ describe.skipIf(!findBrowserPath())('shared mounted page views', () => {
   it('opens the recorded preview variant from a comment', async () => {
     const page = await pages.open()
     await page.setViewport({ width: 1440, height: 900 })
-    await prepareCanvasPage(page, { [build + 'meta.json']: { views: ['411.en', '320.fr'] } }, { [build]: mount })
+    await prepareCanvasPage(
+      page,
+      { [build + 'meta.json']: { views: ['411.en', '320.fr'] }, '/api/canvases/c/people': [] },
+      { [build]: mount },
+    )
     await showCanvasPage(page, [home], '?view=411.en', {}, [
       {
         id: 'note',
