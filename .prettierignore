@@ -33,3 +33,4 @@ android/.kotlin/
 android/**/build/
 scripts/upstream-watch/legacy-before.md
 scripts/upstream-watch/legacy-after.md
+public/changelog.json

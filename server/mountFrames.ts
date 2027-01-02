@@ -11,6 +11,8 @@ import {
   mountUrlWithScreen,
   parseMountIndex,
   parseScreens,
+  parseStaticMountTarget,
+  withBuildScreens,
   type MountedApp,
 } from '../shared/mountApps.ts'
 
@@ -52,7 +54,15 @@ export async function fetchMountedApps(options: {
     if (body === undefined) {
       return { kind: 'unavailable', message: 'the mount index answered with a body that is not valid JSON.' }
     }
-    return { kind: 'apps', apps: parseMountIndex(body) }
+    const apps = await withBuildScreens(parseMountIndex(body), async (app) => {
+      const meta = await fetchImpl(mountFileUrl(upstream, app.mountUrl, 'meta.json'), {
+        headers: { Accept: 'application/json' },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(options.timeoutMs),
+      })
+      return meta.ok ? meta.json() : undefined
+    })
+    return { kind: 'apps', apps }
   } catch (e) {
     return {
       kind: 'unavailable',
@@ -90,10 +100,77 @@ function screenOf(mountUrl: string): string | undefined {
   return undefined
 }
 
-/** `<upstream>/<mount path>/meta.json`: what the upstream publishes beside every built mount. */
-function mountMetaUrl(upstream: string, mountUrl: string): string {
+/**
+ * One of the files published beside a mount; undefined when the host cannot say. `source.json` (branch and source
+ * paths) is for the server alone: the mount proxy refuses it to clients.
+ */
+export async function readMountFile(
+  options: ProbeOptions,
+  mountUrl: string,
+  file: 'meta.json' | 'source.json',
+): Promise<unknown> {
+  const upstream = options.upstreamUrl?.trim()
+  if (!upstream || !isSafeMountPath(mountUrl)) return undefined
+  try {
+    const res = await (options.fetchImpl ?? fetch)(mountFileUrl(upstream, mountUrl, file), {
+      headers: { Accept: 'application/json' },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(options.timeoutMs),
+    })
+    return res.ok ? await res.json() : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** `<upstream>/<mount path>/<file>`: what the upstream publishes beside every built mount. */
+function mountFileUrl(upstream: string, mountUrl: string, file: string): string {
   const path = (mountUrl.split(/[?#]/, 1)[0] ?? '').slice(MOUNT_PATH_PREFIX.length).replace(/\/+$/, '')
-  return `${upstream.trim().replace(/\/+$/, '')}/${path}/meta.json`
+  return `${upstream.trim().replace(/\/+$/, '')}${path ? `/${path}` : ''}/${file}`
+}
+
+/** Reads only the screen PNG beside its mount, without following redirects or buffering an unbounded body. */
+export async function readMountSnapshot(
+  options: ProbeOptions,
+  mountUrl: string,
+  maxBytes: number,
+): Promise<{ png: Buffer } | { failure: string }> {
+  if (!options.upstreamUrl || !isSafeMountPath(mountUrl)) return { failure: 'mount unavailable' }
+  const target = parseStaticMountTarget(mountUrl)
+  if (!target) return { failure: 'screen path' }
+
+  const signal = AbortSignal.timeout(options.timeoutMs)
+  let step = 'fetch'
+  try {
+    const response = await (options.fetchImpl ?? fetch)(
+      mountFileUrl(options.upstreamUrl, target.dir, `snapshots/${target.key}.png`),
+      { headers: { Accept: 'image/png' }, redirect: 'manual', signal },
+    )
+    const { body } = response
+    let failure: string | undefined
+    if (response.status !== 200) failure = `HTTP status ${response.status}`
+    else if (response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'image/png')
+      failure = 'content type'
+    else if (Number(response.headers.get('content-length')) > maxBytes) failure = 'size limit'
+    if (failure) {
+      await body?.cancel().catch(() => {})
+      return { failure }
+    }
+    if (!body) return { failure: 'missing response body' }
+
+    step = 'response body'
+    const chunks: Uint8Array[] = []
+    let size = 0
+    for await (const chunk of body) {
+      size += chunk.byteLength
+      if (size > maxBytes) return { failure: 'size limit' }
+      chunks.push(chunk)
+    }
+    return { png: Buffer.concat(chunks, size) }
+  } catch {
+    // Fetch and stream errors can contain upstream URLs; report only the failed step.
+    return { failure: `${step} ${signal.aborted ? 'timeout' : 'failed'}` }
+  }
 }
 
 const LIST_LIMIT = 20
@@ -138,7 +215,7 @@ export async function verifyMountPublished(
   let status: number
   let body: unknown
   try {
-    const res = await fetchImpl(mountMetaUrl(upstream, mountUrl), {
+    const res = await fetchImpl(mountFileUrl(upstream, mountUrl, 'meta.json'), {
       headers: { Accept: 'application/json' },
       redirect: 'manual',
       signal: AbortSignal.timeout(options.timeoutMs),

@@ -49,6 +49,8 @@ import { rosterFor, teamOfCanvas } from './customAgents.ts'
 import { canvasPages, defaultWritePageId, framePageId, pageFrames } from '../shared/pages.ts'
 import { conflicts, defaultSpot, freeSpot, visibleBox } from './frameLayout.ts'
 import { normalizeRotation } from '../shared/frameRotation.ts'
+import { isHostedScreen, MountHtmlRefusal } from './mountCopy.ts'
+import { detectMountUrl } from '../shared/mountApps.ts'
 import { SnapshotError, capturePage, compareFrames, sameState, signature, stateOf } from './pageSnapshots.ts'
 import {
   FRAME_COMMENT_SELECTOR,
@@ -323,7 +325,7 @@ export function getActivity(canvasId: string): ActivityItem[] {
   return activityLog.get(canvasId) ?? []
 }
 
-function logActivity(canvasId: string, actor: Actor, message: string, frameId?: string) {
+export function logActivity(canvasId: string, actor: Actor, message: string, frameId?: string) {
   const item: ActivityItem = {
     id: nanoid(8),
     actorName: actor.name,
@@ -3169,6 +3171,8 @@ const appendChunk = atomic(function appendChunk(
         changed: [] as ComponentDef[],
       }
   const html = prepared.html
+  if (actor.kind === 'agent' && isHostedScreen(before) && !detectMountUrl(html))
+    throw new MountHtmlRefusal(before, false)
   if (opts.done) dropKey(streamIssues, frameId)
   else setKey(streamIssues, frameId, carried)
   const prior = priorState(before)
@@ -3415,12 +3419,17 @@ export const setCanvasPages = atomic(function setCanvasPages(
 
 /** Add one page at the end of the canvas, named `name`, with a fresh id; peers
  *  get the page list. Returns the new page and the whole list. */
-export function createCanvasPage(canvasId: string, name: string, actor: Actor) {
+export function createCanvasPage(
+  canvasId: string,
+  name: string,
+  actor: Actor,
+  mount?: import('../shared/types.ts').PageMount,
+) {
   const canvas = store.canvases.get(canvasId)
   if (!canvas) return undefined
   const pages = canvasPages(canvas)
   if (pages.length >= MAX_PAGES) throw new PageLimitError()
-  const page = { id: nanoid(10), name }
+  const page = { id: nanoid(10), name, ...(mount ? { mount } : {}) }
   return { page, pages: setCanvasPages(canvasId, [...pages, page], actor) }
 }
 
@@ -3587,6 +3596,7 @@ export const createFrame = atomic(function createFrame(
     demo?: boolean
     hidden?: boolean
     locked?: boolean
+    nonScreenReason?: string
     /** why it is locked (S1); kept only when `locked` is true */
     lockReason?: string
     z?: number
@@ -3668,6 +3678,8 @@ const updateFrameWrite = atomic(function updateFrame(
   opts: {
     replace?: boolean
     expectedUpdatedAt?: number
+    /** Server-generated placeholder for a screen absent from a published branch. */
+    mountSwitchPlaceholder?: boolean
     /** the signed-in account id (session routes only); an unlock needs it, a display name proves nothing */
     userId?: string
   } = {},
@@ -3677,9 +3689,17 @@ const updateFrameWrite = atomic(function updateFrame(
   const prevHtml = before.html
   let changedComponents: ComponentDef[] = []
   if (patch.html !== undefined) {
-    const prepared = prepareWrite(before.canvasId, frameId, repairEscapedHtml(patch.html), prevHtml, actor.name, {
+    const html = repairEscapedHtml(patch.html)
+    const prepared = prepareWrite(before.canvasId, frameId, html, prevHtml, actor.name, {
       refuseUnclosed: refusesUnclosed(frameId, actor, opts.replace === true),
     })
+    if (
+      actor.kind === 'agent' &&
+      !opts.mountSwitchPlaceholder &&
+      isHostedScreen(before) &&
+      !detectMountUrl(prepared.html)
+    )
+      throw new MountHtmlRefusal(before, false)
     patch = { ...patch, html: prepared.html }
     changedComponents = prepared.changed
   }
@@ -3893,6 +3913,14 @@ export async function lockFramesForPublish(
   return { cardAllowed: results.length > 0 && results.every((r) => r.ok), results }
 }
 
+/** The streams open on these frames, for a tab that joins in the middle of one. */
+export function openStreams(frames: readonly Frame[]): { frameId: string; actor: Actor }[] {
+  return frames.flatMap((frame) => {
+    const stream = streams.get(frame.id)
+    return stream ? [{ frameId: frame.id, actor: stream.actor }] : []
+  })
+}
+
 export function isFrameStreaming(frameId: string): boolean {
   return streams.has(frameId) || reveals.has(frameId)
 }
@@ -4020,8 +4048,8 @@ export const archiveFrames = logsRefusal(archiveFramesWrite, 2)
 /** Remove a canvas with everything attached to it; viewers are told to leave. */
 export const deleteCanvas = atomic(function deleteCanvas(canvasId: string, actor: Actor): boolean {
   const c = store.deleteCanvas(writeContextFor(actor), canvasId)
-  forgetLibrary(canvasId)
   if (!c) return false
+  forgetLibrary(canvasId)
   for (const f of c.frames) {
     afterCommit(() => thumbs.purge(f.id))
     dropKey(bursts, f.id)
@@ -4894,10 +4922,12 @@ export async function comparePageSnapshots(canvasId: string, snapshotId: string,
   const other = b
     ? b.frames
     : capturePage(pageOf(canvasId, a.pageId).canvas, store.listTrash(canvasId).frames, a.pageId).frames
+  const mounts = a.frames.filter((f) => detectMountUrl(store.getFrame(f.frameId)?.html)).map((f) => f.frameId)
   return {
     snapshot: { id: a.id, name: a.name },
     other: b ? { id: b.id, name: b.name } : 'live page',
     ...compareFrames(a.frames, other),
+    ...(mounts.length && { mountScreensNotCompared: mounts }),
   }
 }
 

@@ -25,6 +25,7 @@ import { RESIDENT_TASK_LIMIT } from './allowance.ts'
 import * as actions from './actions.ts'
 import { captureFeature } from './featureEvents.ts'
 import { inspectFrame, renderFrame } from './screenshot.ts'
+import { detectMountUrl } from '../shared/mountApps.ts'
 import { FIT_ON, fitNotes, fitWrittenFrame, readFitAxes, updateFrameMetaWithFit } from './frameFit.ts'
 import { AGENT_ROLES, DEFAULT_ROLE_ID, roleById, roleByAgentName, roleName } from '../shared/agents.ts'
 import { resolvePersonMentions, withoutAgentMentions, type Mentionable } from '../shared/personMentions.ts'
@@ -78,6 +79,7 @@ import {
   uncheckedKey,
   unverifyFrame,
 } from './changeChecks.ts'
+import { MountHtmlRefusal } from './mountCopy.ts'
 import { runOperation } from './workBudget.ts'
 import { detached, savepoint } from './journal.ts'
 import { existingStyle, existingStyleBrief } from './existingStyle.ts'
@@ -167,7 +169,7 @@ const MAX_REWRITE_CHUNK_CHARS = 12_000
 const MAX_REWRITE_CHARS = 100_000
 
 /* one run per canvas at a time; feedback arriving mid-run queues a re-run */
-const running = new Set<string>()
+const running = new Map<string, AbortController>()
 const queued = new Set<string>()
 /* each run in flight on a canvas, as a check that aborts its model call once
    all of its cards have been stopped */
@@ -180,6 +182,7 @@ export function onCardStopped(canvasId: string) {
 }
 
 export function onFeedback(canvasId: string) {
+  if (!store.getCanvas(canvasId)) return
   if (running.has(canvasId)) {
     queued.add(canvasId)
     return
@@ -191,10 +194,16 @@ export function onFeedback(canvasId: string) {
   })
 }
 
+store.onCanvasTrashChanged((canvasId, trashed) => {
+  if (trashed) running.get(canvasId)?.abort()
+  else onFeedback(canvasId)
+})
+
 /** Work every agent that has something waiting, one at a time. Re-checking the
  *  queue between runs is what carries a card into its next pipeline stage. */
 async function sweep(canvasId: string) {
-  running.add(canvasId)
+  const sweepAbort = new AbortController()
+  running.set(canvasId, sweepAbort)
   /* Requesters with no usable model right now. A run bills one person, so
      without this a requester who cannot pay would be re-picked forever and
      block everyone queued behind them. */
@@ -212,9 +221,10 @@ async function sweep(canvasId: string) {
     await store.load(canvasId)
     release = store.hold(canvasId)
     for (let i = 0; i < MAX_SWEEP_RUNS; i++) {
+      if (sweepAbort.signal.aborted || !store.getCanvas(canvasId)) break
       const next = actions.pendingWorkAgents(canvasId).find((name) => !idle.has(name))
       if (!next) break
-      const outcome = await runAgent(canvasId, next, stalled)
+      const outcome = await runAgent(canvasId, next, stalled, sweepAbort.signal)
       if (outcome === 'idle') {
         idle.add(next)
         continue
@@ -562,7 +572,12 @@ function framesAround(frames: Frame[], x: number, y: number): Frame[] {
  * the account behind the oldest claimable item, resolved BEFORE anything is
  * claimed so a server with no model at all leaves the queue untouched.
  */
-async function runAgent(canvasId: string, agentName: string, stalled: Set<string>): Promise<RunOutcome> {
+async function runAgent(
+  canvasId: string,
+  agentName: string,
+  stalled: Set<string>,
+  sweepSignal: AbortSignal,
+): Promise<RunOutcome> {
   const roster = actions.canvasRoster(canvasId)
   /* the default agent is never switched off, but the built-in one stands in
      should a team's roster lack it */
@@ -577,6 +592,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
      owner — a real requester never bills a collaborator or the owner. */
   const canvasOwner = store.getCanvas(canvasId)?.ownerId
   const model = await pickModel(payer || canvasOwner, runner)
+  if (sweepSignal.aborted || !store.getCanvas(canvasId)) return 'idle'
   if (!model) {
     stalled.add(key)
     return 'no-model'
@@ -616,36 +632,34 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
   /* latched: Retry clears a stopped card's failure on this same object, and
      the old run, still letting go, must not take the retried card for its own */
   let stopped = false
-  const canceled = () => (stopped ||= cards.length > 0 && cards.every((card) => card.failedAt || card.endedAt))
+  const canceled = () =>
+    sweepSignal.aborted || (stopped ||= cards.length > 0 && cards.every((card) => card.failedAt || card.endedAt))
 
   /* presence otherwise only refreshes on tool activity, and the sweep's TTL
      is shorter than a big generation turn */
   const heartbeat = setInterval(() => actions.heartbeatAgent(canvasId, actor), 15_000)
   const abort = new AbortController()
+  const signal = AbortSignal.any([abort.signal, sweepSignal])
   const stopCheck = () => {
     if (canceled()) abort.abort()
-  }
-
-  if (repoCards.length > 0) {
-    try {
-      await runRepoCards(canvasId, repoCards, model, actor)
-    } catch (err) {
-      /* the runner fails cards one by one; this is the backstop for a
-         failure outside any card, so none stays claimed forever */
-      console.error('[resident] repo cards errored', err)
-      for (const c of repoCards)
-        actions.failCard(canvasId, c.id, 'Doop hit a snag before finishing. Retry when you are ready.')
-    }
-    if (claimed.length === 0 && comments.length === 0 && cards.length === 0) {
-      clearInterval(heartbeat)
-      actions.setAgentStatus(canvasId, actor, '')
-      return 'ran'
-    }
   }
 
   const checks = stopChecks.get(canvasId) ?? new Set()
   stopChecks.set(canvasId, checks.add(stopCheck))
   try {
+    if (repoCards.length > 0) {
+      try {
+        await runRepoCards(canvasId, repoCards, model, actor, sweepSignal)
+      } catch (err) {
+        if (sweepSignal.aborted) return 'ran'
+        /* the runner fails cards one by one; this is the backstop for a
+           failure outside any card, so none stays claimed forever */
+        console.error('[resident] repo cards errored', err)
+        for (const c of repoCards)
+          actions.failCard(canvasId, c.id, 'Doop hit a snag before finishing. Retry when you are ready.')
+      }
+      if (sweepSignal.aborted || (claimed.length === 0 && comments.length === 0 && cards.length === 0)) return 'ran'
+    }
     const tasks = actions.getTasks(canvasId)
     const items: FeedbackItem[] = claimed.map((f) => ({
       from: f.from,
@@ -924,6 +938,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
           if (err && typeof err === 'object') connectionErrors.add(err)
           throw err
         })
+      if (canceled()) return 'ran'
       if (model.runHarness) {
         const result = await model.runHarness({
           canvasId,
@@ -943,7 +958,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
           tools: TOOLS.filter((tool) => tool.name !== 'generate_image'),
           maxTurns: HARNESS_MAX_TURNS,
           isCanceled: canceled,
-          signal: abort.signal,
+          signal,
           execute: async (block) => {
             if (runState.blockedWebsiteAccess)
               return {
@@ -1000,7 +1015,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
                 ],
                 tools: TOOLS,
                 messages,
-                signal: abort.signal,
+                signal,
               }),
             {
               isCanceled: canceled,
@@ -1217,6 +1232,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
     if (finished && !blockedWebsiteAccess && !noMutation && !unverifiedMutation) {
       for (const f of claimed) actions.completeTaskFeedback(f.id)
       await settleComments(canvasId, comments, actor, { ok: true, summary }, runState)
+      if (sweepSignal.aborted) return 'ran'
       /* a card moves to the next agent in its pipeline, or finishes here */
       for (const c of cards) actions.advanceCard(canvasId, c.id, actor)
     } else {
@@ -1254,8 +1270,17 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
     checks.delete(stopCheck)
     if (checks.size === 0) stopChecks.delete(canvasId)
     clearInterval(heartbeat)
-    /* clear the status — this completes the agent's task in the panel */
-    actions.setAgentStatus(canvasId, actor, '')
+    if (store.getCanvas(canvasId) || store.getTrashedCanvas(canvasId)) {
+      // Interrupted claims stay retryable. Restore wakes work that was still queued.
+      if (sweepSignal.aborted) {
+        const reason = 'Interrupted because the canvas moved to Trash. Restore it and retry when you are ready.'
+        for (const card of allCards) actions.failCard(canvasId, card.id, reason)
+        for (const item of claimed) if (!item.completedAt && !item.failedAt) actions.failTaskFeedback(item.id, reason)
+        for (const comment of comments) if (!comment.failedAt) actions.failComment(comment.id, reason)
+      }
+      /* clear the status — this completes the agent's task in the panel */
+      actions.setAgentStatus(canvasId, actor, '')
+    }
   }
   return 'ran'
 }
@@ -1390,6 +1415,7 @@ const OTHER_CANVAS = z
  *  tool left out, or a name that is not one, fails the type check. */
 const SHARED_PARAMETERS = {
   set_status: residentParameters(TOOL_SHAPES.set_status),
+  compose_screen: residentParameters(TOOL_SHAPES.compose_screen),
   get_canvas: residentParameters(TOOL_SHAPES.get_canvas, { extend: { canvas_id: OTHER_CANVAS } }),
   create_frame: residentParameters(TOOL_SHAPES.create_frame, {
     required: ['width', 'height'],
@@ -1526,6 +1552,12 @@ const TOOLS: Anthropic.Tool[] = [
       },
       required: ['frame_id'],
     },
+  },
+  {
+    name: 'compose_screen',
+    description:
+      'Read real Compose source and picture via an open editor. Set include_nodes for the full layout tree and editable properties. Pass file_path, content and base_sha256 to apply literal edits. Undo uses returned inverse edit. Preview only; structural edits need a build. Never make an HTML copy.',
+    input_schema: jsonSchemaOf(SHARED_PARAMETERS.compose_screen),
   },
   {
     name: 'edit_frame_html',
@@ -1725,7 +1757,7 @@ const TOOLS: Anthropic.Tool[] = [
   {
     name: 'get_prototype',
     description:
-      'List the clickable-prototype wiring of this canvas: each page with its flow start frame, and every interaction (data-doop-on / data-doop-action attributes in frame HTML) with its trigger, action and target. Interactions whose target frame does not exist carry a problem; fix them with edit_frame_html. Call it after wiring a flow.',
+      'List the clickable-prototype wiring of this canvas: each page with its flow start frame, and every interaction (data-doop-on / data-doop-action attributes in frame HTML) with its trigger, action and target. Interactions whose target frame does not exist carry a problem; fix them with edit_frame_html. Call it after wiring a flow. For smaller batches, pass offset=0 and follow nextOffset until it is omitted.',
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.get_prototype),
   },
   {
@@ -1928,6 +1960,9 @@ function imageBlocks(image: Buffer, big: boolean, note: string): ImageBlocks {
 }
 
 async function frameImageBlocks(f: Frame): Promise<ImageBlocks> {
+  // Mount pictures are existing PNGs. Render options only apply to HTML frames.
+  if (detectMountUrl(f.html)) return imageBlocks(await renderFrame(f), false, '')
+
   const shot = shotOf(f)
   const image = await renderFrame(f, shot.scale, shot.opts)
   const note =
@@ -2048,6 +2083,7 @@ async function runResidentTool(
           y?: number
           pageId?: unknown
           fit_to_content?: unknown
+          non_screen_reason?: string
         }
         const fitAxes = readFitAxes(raw.fit_to_content)
         if (!fitAxes.ok) return fail(fitAxes.error)
@@ -2070,6 +2106,7 @@ async function runResidentTool(
           input: createFrameInput({ ...raw, html, pageId }, runState.placement, canvas),
           actor,
           inline: 'resident',
+          mountPolicy: { via: 'resident', userId: readerOf(runState), reason: raw.non_screen_reason },
           origin: { kind: 'new' },
         })
         if (created && 'inline' in created) return fail(created.inline)
@@ -2459,7 +2496,7 @@ async function runResidentTool(
         return ok(blocks)
       }
       case 'import_webpage': {
-        const raw = block.input as { url?: string; as_reference?: boolean }
+        const raw = block.input as { url?: string; as_reference?: boolean; non_screen_reason?: string }
         const requestedUrl = String(raw.url || '').trim()
         if (!requestedUrl) return fail('url must be a non-empty string')
         if (typeof raw.as_reference !== 'boolean') {
@@ -2480,7 +2517,17 @@ async function runResidentTool(
           )
         }
 
-        const { frame: f } = await createImportedWebpageFrame({ canvasId, url: requestedUrl, actor })
+        const { frame: f } = await createImportedWebpageFrame({
+          canvasId,
+          url: requestedUrl,
+          actor,
+          mountPolicy: {
+            via: 'resident',
+            userId: readerOf(runState),
+            reason: raw.non_screen_reason,
+            tool: 'import_webpage',
+          },
+        })
         if (!f) return fail('canvas not found')
         runState.mutatedFrames.add(f.id)
         if (raw.as_reference) runState.sourceFrames.add(f.id)
@@ -2740,6 +2787,13 @@ async function runResidentTool(
           if (!outcome.ok) return fail(outcome.error)
           if (outcome.arranged) runState.arrangeWrites += 1
           runState.tokenWrites += outcome.tokenWrites ?? 0
+          if (typeof outcome.data !== 'string' && typeof outcome.data.png === 'string') {
+            const { png, ...data } = outcome.data
+            return ok([
+              { type: 'text', text: JSON.stringify(data) },
+              { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } },
+            ])
+          }
           return ok(typeof outcome.data === 'string' ? outcome.data : JSON.stringify(outcome.data))
         }
         if (!COMPONENT_TOOL_NAMES.includes(block.name)) return fail(`unknown tool ${block.name}`)
@@ -2778,6 +2832,7 @@ async function runResidentTool(
     }
   } catch (e) {
     before.undo()
+    if (e instanceof MountHtmlRefusal) return fail(await e.guidance(readerOf(runState), 'resident', block.name))
     const blocked = websiteAccessErrorMessage(e, 'resident')
     if (blocked) runState.blockedWebsiteAccess = blocked
     return fail(blocked ?? (e instanceof Error ? e.message : 'tool failed'))

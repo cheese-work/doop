@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { KeyInput } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
-import { drawingPage, layerFrame, page, saved, seedFrames, visibleDrawing } from './drawingPage'
+import { drawingPage, holdReplies, layerFrame, page, saved, seedFrames, visibleDrawing } from './drawingPage'
 
 /* two loose rectangles and two stacked 22px apart */
 const SHAPES =
@@ -133,6 +133,18 @@ describe.skipIf(!findBrowserPath())('grouping drawn layers', { timeout: 30_000 }
     await page.keyboard.up('Control')
     return box
   }
+
+  it('goes into a group when the frame answers only after the double-click', async () => {
+    await seedFrames([layerFrame(COLUMN)])
+    await page.evaluate(() => window.drawingHarness.viewport({ x: 0, y: 0, zoom: 1 }))
+    const c = await visibleDrawing('Layers', '#c')
+    const picked = () => page.evaluate(() => window.drawingHarness.state().selectedElement?.selector ?? null)
+    /* a busy frame: neither press has its hit test back when the next one comes */
+    await holdReplies('doop:drawing-hit-result')
+    await page.mouse.click(c.x + 10, c.y + 10, { count: 2 })
+    await page.evaluate(() => window.releaseReplies())
+    await expect.poll(picked).toBe('#c')
+  })
 
   it('reorders a layer inside a flex group, with no offset or override left on it', async () => {
     await seedFrames([layerFrame(COLUMN)])

@@ -1,6 +1,8 @@
+import { frameMountSource } from '../../shared/mountPages'
 import { CAPTURE_PREFIX, pasteWebCapture } from '../lib/webCapture'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { canEditOpenCanvas, pickedSelectors, roleOf, useStore } from '../lib/store'
+import { canEditOpenCanvas, pickedSelectors, roleOf, useStore, type Viewport } from '../lib/store'
+import { forgetSignInMarks } from '../lib/mountKeepAlive'
 import { readPanelPrefs, writePanelPref } from '../lib/panelPrefs'
 import { followPageInUrl } from '../lib/pageUrl'
 import { MOD_KEY, PRESENT_SHORTCUT_HINT, isControlTarget, isMenuTarget, isTypingTarget, pressedKey } from '../lib/keys'
@@ -61,7 +63,7 @@ import { PresentMode } from '../components/PresentMode'
 import { CommandPalette } from '../components/CommandPalette'
 import { MainMenu } from '../components/MainMenu'
 import { ShortcutsSheet } from '../components/ShortcutsSheet'
-import { FindBar } from '../components/FindBar'
+import { FindBar, useGoMatches } from '../components/FindBar'
 import { LinkDialog } from '../components/LinkDialog'
 import { FrameHistoryModal } from '../components/FrameHistoryModal'
 import { MountedScreenPicker } from '../components/MountedScreenPicker'
@@ -87,6 +89,7 @@ import { openSupportChat, posthog } from '../lib/posthog'
 import { useIsMobile } from '../hooks/use-mobile'
 import { cn } from '@/lib/utils'
 import { Button } from '../components/ui/button'
+import { IconButton } from '../components/ui/icon-button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '../components/ui/sheet'
 import { AuthCard, AuthCardText, AuthScreen } from '../components/ui/screen'
 import {
@@ -103,6 +106,7 @@ import {
   PrototypeModeIcon,
   ShareIcon,
   ShareUpIcon,
+  SearchIcon,
   SyncIcon,
   XIcon,
 } from '../components/ui/icons'
@@ -245,6 +249,7 @@ export function CanvasPage({
   const connected = useStore((s) => s.connected)
   const presences = useStore((s) => s.presences)
   const selectedId = useStore((s) => s.selectedId)
+  const roomJoin = useStore((s) => s.roomJoin)
   const select = useStore((s) => s.select)
   /* a view or comment share link: the canvas opens read-only — no imports,
      no property panels, no edit shortcuts. The server refuses those writes
@@ -321,6 +326,11 @@ export function CanvasPage({
   /* ⌘. acts only over the canvas view, outside PresentMode */
   const hideUiActive = canHideUi({ view: 'canvas', presenting: !!presenting })
   const activePageId = useStore((s) => s.activePageId)
+  const mountPages = useMemo(
+    () => !!canvas && (canvas.pages?.some((page) => page.mount) || canvas.frames.some(frameMountSource)),
+    [canvas],
+  )
+
   /* Play starts on the selected frame, or on the page's flow start */
   const playFrom = useMemo(
     () => presentStartFrame(canvas, selectedId, activePageId),
@@ -361,26 +371,58 @@ export function CanvasPage({
     history.replaceState(history.state, '', `${url.pathname}${url.search}${url.hash}`)
   }, [])
   const [showImport, setShowImport] = useState(!!ghInstallPass || !!ghInstallError || !!importRequested)
-  const [exporting, setExporting] = useState<{ frames: Frame[]; selected: string[] } | null>(null)
+  const [exporting, setExporting] = useState<{ frames: Frame[]; selected: string[]; format?: 'pdf' } | null>(null)
   const [showMobileActions, setShowMobileActions] = useState(false)
   const [showMobileLayers, setShowMobileLayers] = useState(false)
   /* on a phone or a portrait tablet, Design / Code opens from its button in the panel island, never by itself on a
      pick (a sheet popping up over the canvas on every tap was the surprise); closing it keeps the selection */
   const [renaming, setRenaming] = useState(false)
+  function importNotice(count: number, failed: number): string {
+    const imported = t('canvas.itemsImported', { count })
+    return failed ? t('canvas.importedWithFailures', { imported, failed }) : imported
+  }
+
   const [toast, setToast] = useState<string | null>(null)
   /* the action registry's surfaces: ⌘K, the shortcuts sheet, the find bar,
      the link dialog and a frame's version history */
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
-  const [find, setFind] = useState<'find' | 'replace' | null>(null)
+  const [find, setFind] = useState<'go' | 'find' | 'replace' | null>(null)
+  const [findQuery, setFindQuery] = useState('')
   const [findStep, setFindStep] = useState<{ dir: 1 | -1; at: number } | null>(null)
+  const goView = useRef<{ pageId: string; view: Viewport } | null>(null)
+  const goTrigger = useRef<HTMLButtonElement>(null)
+  const goOpen = find === 'go' && !presenting
+
+  function startGo() {
+    const { activePageId, viewport } = useStore.getState()
+    if (!activePageId) return
+    goView.current = { pageId: activePageId, view: viewport }
+    setFind('go')
+    setFindQuery('')
+  }
+
+  function restoreGoView() {
+    const back = goView.current
+    if (back) useStore.getState().restoreCanvasView(back.pageId, back.view)
+    goView.current = null
+    setFindQuery('')
+  }
+
+  function closeFind() {
+    const returning = !!goView.current
+    restoreGoView()
+    setFind(null)
+    if (returning) requestAnimationFrame(() => goTrigger.current?.focus())
+  }
+  const findProps = { query: findQuery, onQuery: setFindQuery, onClose: closeFind }
   const [linkOpen, setLinkOpen] = useState(false)
   const [historyFrame, setHistoryFrame] = useState<Frame | null>(null)
   const placeImageRef = useRef<HTMLInputElement>(null)
   const storeNotice = useStore((s) => s.notice)
   const updateReady = useStore((s) => s.updateReady)
   const limitWall = useStore((s) => s.limitWall)
-  const canvasNotFound = useStore((s) => s.canvasNotFound)
+  const canvasOpenError = useStore((s) => s.canvasOpenError)
 
   /* keep the desktop shell's tab label in step with the live canvas name.
      The store's canvas briefly lags a navigation (the previous page's data
@@ -405,9 +447,10 @@ export function CanvasPage({
     connect(canvasId, guest)
     return () => {
       disconnect()
+      forgetSignInMarks()
       useStore.getState().setCanvas(null)
       useStore.getState().setPresences([])
-      useStore.getState().setCanvasNotFound(false)
+      useStore.getState().setCanvasOpenError(null)
       select(null)
       useStore.getState().setTool('select')
       clearHistory()
@@ -433,7 +476,8 @@ export function CanvasPage({
   /* broadcast which frame I'm focused on */
   useEffect(() => {
     sendWs({ type: 'editing', frameId: selectedId })
-  }, [selectedId])
+    /* said again after a rejoin: the room forgot it when the tab slept (RC-607) */
+  }, [selectedId, roomJoin])
 
   /* the canvas's keyboard: every chord in the action registry (the ⌘K
      palette's commands), then the keys with rules of their own — ⌫, the
@@ -668,11 +712,11 @@ export function CanvasPage({
   }
 
   /* Export lists the page's frames, with the canvas selection pre-checked */
-  function openExport() {
+  function openExport(format?: 'pdf') {
     const s = useStore.getState()
     if (!s.canvas) return
     const frames = s.activePageId ? pageFrames(s.canvas, s.activePageId) : s.canvas.frames
-    setExporting({ frames, selected: s.selectedIds.filter((id) => frames.some((f) => f.id === id)) })
+    setExporting({ format, frames, selected: s.selectedIds.filter((id) => frames.some((f) => f.id === id)) })
   }
 
   /* the agent's composer: ⌘/ (and / outside a field) opens the side panel on
@@ -705,9 +749,13 @@ export function CanvasPage({
         if (!openExternal(`${location.origin}/docs`)) window.open('/docs', '_blank', 'noopener,noreferrer')
       },
       contactSupport: () => void openSupportChat(),
-      openFind: (mode) => setFind((open) => (open === 'replace' ? open : mode)),
+      openFind: (mode) => {
+        if (goView.current) restoreGoView()
+        setFind((open) => (open === 'replace' ? open : mode))
+      },
       findStep: (dir) => {
-        setFind((open) => open ?? 'find')
+        if (goView.current) restoreGoView()
+        setFind((open) => (!open || open === 'go' ? 'find' : open))
         setFindStep({ dir, at: Date.now() })
       },
       openExport,
@@ -796,6 +844,7 @@ export function CanvasPage({
   const layersOpen = useStore((s) => s.layersOpen)
   /* ⌘. — the canvas view with nothing over it; the board and PresentMode keep their chrome */
   const uiHidden = useStore((s) => s.uiHidden) && hideUiActive
+  const { matches: goMatches, lit: goLit } = useGoMatches(goOpen && !uiHidden ? findQuery : '')
   /* the element panel takes the frame inspector's spot once a pick opens
      it; it follows the element selection until it is closed, and a person
      who closed it keeps it closed across picks (`propertiesClosed`) */
@@ -964,7 +1013,7 @@ export function CanvasPage({
      whole window; phones open their panels as sheets over everything */
   const stageInsets: StageInsets =
     isMobile || uiHidden || docked
-      ? NO_INSETS
+      ? { ...NO_INSETS, top: !uiHidden && isMobile && goOpen ? 176 : 0 }
       : { top: BAR_H + rulerInset, right: chrome.right, bottom: 0, left: chrome.left + rulerInset }
   /* docked, the stage is the gap between the bar and the columns; ⌘. gives
      it the whole window back */
@@ -981,14 +1030,14 @@ export function CanvasPage({
     setShowConnect(true)
   }
 
-  /* the id in the URL isn't a canvas — a typo, a stale link, or one someone
-     just deleted. Say so plainly rather than opening a canvas shell that
-     can't load anything and never will. */
-  if (canvasNotFound) {
+  if (canvasOpenError) {
+    const denied = canvasOpenError === 'access-denied'
     return (
       <AuthScreen>
-        <AuthCard title={t('canvas.notFoundTitle')} align="center">
-          <AuthCardText>{t('canvas.notFoundBody', { id: canvasId })}</AuthCardText>
+        <AuthCard title={t(denied ? 'canvas.accessDeniedTitle' : 'canvas.notFoundTitle')} align="center">
+          <AuthCardText>
+            {denied ? t('canvas.accessDeniedBody') : t('canvas.notFoundBody', { id: canvasId })}
+          </AuthCardText>
           <Button className="self-center" onClick={() => navigate('/')}>
             {t('canvas.backToCanvases')}
           </Button>
@@ -1014,11 +1063,20 @@ export function CanvasPage({
           bar's pills float below it */}
       <TopBar
         variant={docked ? 'docked' : 'canvas'}
-        className={cn(uiHidden && 'hidden')}
+        className={cn(
+          'has-[[data-mount-branch-control]]:[&>div:first-child]:max-w-[var(--mounted-title-max,27%)] max-sm:has-[[data-mount-branch-pill=open]]:[--mounted-title-max:20%] max-sm:has-[[data-mount-branch-result=with-new]]:[--mounted-title-max:15%] md:[--mounted-title-max:min(34%,330px)]',
+          goOpen && 'md:[--mounted-title-max:none]',
+          uiHidden && 'hidden',
+        )}
         style={rulerInset ? { top: rulerInset, left: rulerInset } : undefined}
       >
-        <div className="flex min-w-0 items-center gap-2">
-          <BarPill className="min-w-0 gap-1 pr-3 pl-1">
+        <div className={cn('flex min-w-0 items-center gap-2', goOpen && 'md:relative md:flex-1')}>
+          <BarPill
+            className={cn(
+              'group min-w-0 gap-1 pr-3 pl-1',
+              goOpen && 'md:max-w-full md:pr-1 md:[&>span.grid]:min-w-18 md:[&>span.grid]:max-w-36',
+            )}
+          >
             <MainMenu
               trigger={
                 <Button
@@ -1033,32 +1091,55 @@ export function CanvasPage({
               }
             />
             <CanvasName readOnly={readOnly} />
+            {goOpen ? (
+              <FindBar mode="go" {...findProps} matches={goMatches} />
+            ) : (
+              <IconButton
+                ref={goTrigger}
+                size="sm"
+                aria-label={t('actions.findScreen')}
+                onClick={startGo}
+                disabled={!activePageId || !!presenting}
+              >
+                <SearchIcon size="rail" aria-hidden />
+              </IconButton>
+            )}
             {readOnly && (
               <Badge tone="outline" title={t('canvas.readOnlyBadgeTitle')}>
                 {role === 'comment' ? t('canvas.canComment') : t('canvas.viewOnly')}
               </Badge>
             )}
-            <CanvasIdMenu canvasId={canvasId} onCopied={showToast} />
+            {!goOpen && <CanvasIdMenu canvasId={canvasId} onCopied={showToast} />}
             {connected ? (
               /* nothing to save for someone who can only look */
-              !readOnly && (
+              !readOnly &&
+              !goOpen && (
                 <span className="ml-1 whitespace-nowrap text-ink-faint max-lg:hidden">{t('canvas.autoSaved')}</span>
               )
             ) : (
-              <span className="ml-1 whitespace-nowrap text-accent-ink">{t('canvas.reconnecting')}</span>
+              <span className="ml-1 truncate text-accent-ink md:group-has-[[role=search]]:hidden">
+                {t('canvas.reconnecting')}
+              </span>
             )}
           </BarPill>
         </div>
-        {/* the presence pill takes the bar's true centre from 1180px; below
-            that the actions need it, so the pill sits in the room between the
-            title and them, its status line truncating. A phone has no room. */}
+        {/* Keep room for the presence pill's avatars when a long title and the actions fill the bar. */}
         <div
           className={cn(
-            'flex min-w-0 flex-1 justify-center max-sm:hidden min-[1180px]:absolute min-[1180px]:left-1/2 min-[1180px]:flex-none min-[1180px]:-translate-x-1/2',
-            docked ? 'min-[1180px]:top-1' : 'min-[1180px]:top-3.5',
+            'flex min-w-0 flex-1 items-center justify-center gap-2 sm:has-[>div:only-child]:min-w-16',
+            goOpen && 'md:max-w-[28%] md:flex-none',
           )}
         >
-          <LivePresence me={meFace} others={others} onRenameSelf={() => setRenaming(true)} />
+          <ErrorBoundary></ErrorBoundary>
+          <div
+            className={cn(
+              'min-w-0 max-sm:hidden not-only:shrink-0 not-only:max-w-[26%] not-only:max-md:hidden',
+              !goOpen && 'only:min-[1180px]:absolute only:min-[1180px]:left-1/2 only:min-[1180px]:-translate-x-1/2',
+              !goOpen && (docked ? 'only:min-[1180px]:top-1' : 'only:min-[1180px]:top-3.5'),
+            )}
+          >
+            <LivePresence me={meFace} others={others} onRenameSelf={() => setRenaming(true)} />
+          </div>
         </div>
         <div className="ml-auto flex flex-none items-center gap-2 max-md:hidden">
           {!guest && (
@@ -1099,7 +1180,12 @@ export function CanvasPage({
                   <BarDivider className="mx-0.5" />
                 </>
               )}
-              <Button variant="bare" className={barPillBtn} onClick={openExport} title={t('canvas.exportTitle')}>
+              <Button
+                variant="bare"
+                className={barPillBtn}
+                onClick={() => openExport()}
+                title={t('canvas.exportTitle')}
+              >
                 <ExportIcon className="size-3.5" />
                 {t('canvas.export')}
               </Button>
@@ -1193,11 +1279,12 @@ export function CanvasPage({
         className={cn('overflow-hidden', mobileGuest ? 'relative min-h-0 flex-1' : 'absolute inset-0')}
         style={chromeVars}
       >
-        {find && !presenting && !uiHidden && <FindBar mode={find} step={findStep} onClose={() => setFind(null)} />}
+        {find && find !== 'go' && !presenting && !uiHidden && <FindBar mode={find} {...findProps} step={findStep} />}
         <Stage
           onAddFrame={addFrame}
           insets={stageInsets}
           bounds={stageBounds}
+          findLit={goLit}
           docked={docked}
           hideTools={mobileGuest && !!loadedCanvasId && guestSheetExpanded}
         />
@@ -1478,7 +1565,15 @@ export function CanvasPage({
               </div>
             </SheetContent>
           </Sheet>
-          <Sheet open={showMobileLayers && !uiHidden} onOpenChange={setShowMobileLayers}>
+          {mountPages && showMobileLayers && !uiHidden && (
+            <div
+              aria-label={t('canvas.layers')}
+              className="absolute inset-x-0 top-[104px] z-30 flex max-h-[48svh] flex-col overflow-auto border-b border-line bg-surface"
+            >
+              <LayersPanel onAddFrame={addFrame} surface="inline" onClose={() => setShowMobileLayers(false)} />
+            </div>
+          )}
+          <Sheet open={!mountPages && showMobileLayers && !uiHidden} onOpenChange={setShowMobileLayers}>
             <SheetContent
               side="bottom"
               showCloseButton={false}
@@ -1618,6 +1713,7 @@ export function CanvasPage({
         <ExportModal
           frames={exporting.frames}
           initialSelection={exporting.selected}
+          initialFormat={exporting.format}
           onClose={() => setExporting(null)}
         />
       )}
@@ -1631,23 +1727,28 @@ export function CanvasPage({
             setShowImport(false)
             setGhInstallPass(null)
           }}
-          onDone={(frameIds, failedCount) => {
-            setShowImport(false)
-            select(frameIds[0] ?? null)
-            const imported = t('canvas.itemsImported', { count: frameIds.length })
-            showToast(failedCount ? t('canvas.importedWithFailures', { imported, failed: failedCount }) : imported)
+          onDone={(frameIds, failedCount, keepOpen) => {
+            if (!keepOpen) {
+              setShowImport(false)
+              setGhInstallPass(null)
+            }
+            if (frameIds[0]) select(frameIds[0])
+            showToast(importNotice(frameIds.length, failedCount))
           }}
           onImporting={(frameCount) => {
             setShowImport(false)
             showToast(t('canvas.framesImporting', { count: frameCount }))
           }}
-          onQueued={(cardCount, runner) => {
+          onQueued={(cardCount, runner, frameIds, failedCount) => {
             setShowImport(false)
             setGhInstallPass(null)
-            showToast(
+            if (frameIds[0]) select(frameIds[0])
+            const queued =
               runner.kind === 'plan'
                 ? t(runner.online ? 'canvas.cardsQueuedPlan' : 'canvas.cardsQueuedPlanOffline', { count: cardCount })
-                : t('canvas.cardsQueued', { count: cardCount }),
+                : t('canvas.cardsQueued', { count: cardCount })
+            showToast(
+              frameIds.length || failedCount ? `${importNotice(frameIds.length, failedCount)} · ${queued}` : queued,
             )
           }}
           onConnectAgent={() => {

@@ -1,4 +1,14 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type Ref,
+} from 'react'
 import { MountPreview, type MountLiveState, type PreviewMode } from './MountPreview'
 import { detectMountUrl } from '../lib/neutralMountBridge'
 import { useComposedFrame } from '../lib/frameCompose'
@@ -46,6 +56,7 @@ import {
   type StageBox,
 } from '../lib/prototypePlayer'
 import { prototypePath } from '../lib/prototype'
+import { screenNavTaps } from './ScreenNavTaps'
 import { IconButton } from './ui/icon-button'
 import { cn } from '@/lib/utils'
 import { Pressable } from './ui/pressable'
@@ -122,10 +133,12 @@ export function PrototypePlayer({
   startFrameId,
   onClose,
   syncUrl = false,
+  screenFlow = false,
 }: {
   startFrameId: string
   onClose?: () => void
   syncUrl?: boolean
+  screenFlow?: boolean
 }) {
   const frames = useStore((s) => s.canvas?.frames)
   const canvasId = useStore((s) => s.canvas?.id)
@@ -284,7 +297,7 @@ export function PrototypePlayer({
   }
 
   function prototypeUrl(frameId: string) {
-    return canvasId ? prototypePath(canvasId, frameId) : location.pathname
+    return canvasId ? `${prototypePath(canvasId, frameId)}${screenFlow ? '&flow=1' : ''}` : location.pathname
   }
 
   /* Back pops one screen; with the browser's history in play the popstate
@@ -548,7 +561,9 @@ export function PrototypePlayer({
     return true
   }
 
+  const flashMountHotspots = useRef<(() => void) | null>(null)
   function flashHotspots() {
+    flashMountHotspots.current?.()
     for (const win of windows.current.values()) postToFrame(win, { type: 'doop:proto-hotspots' })
   }
 
@@ -613,6 +628,7 @@ export function PrototypePlayer({
     scaling === 'fill' || scaling === 'fit'
       ? 'place-content-center overflow-clip'
       : 'place-items-center-safe overflow-auto'
+  const hasFlowTaps = screenFlow && !overlays.length && !newComment && mountMode === 'interact' && !formFactor
 
   const screenProps = (entry: Entry) => ({
     entry,
@@ -765,6 +781,10 @@ export function PrototypePlayer({
         >
           {(viewport ? base : []).map(({ entry, role }) => {
             const frame = frameById(entry.frameId)
+            const flowTaps =
+              hasFlowTaps && role === 'still' && frames && frame
+                ? screenNavTaps(frame, frames, (id) => navigate(id, 'instant', 0))
+                : null
             return (
               <div
                 key={entry.key}
@@ -789,6 +809,9 @@ export function PrototypePlayer({
                   layout={frame ? screenLayout(sized(frame), screenViewport, scaling) : undefined}
                   interactive={role !== 'from' && !overlays.length && newComment !== 'place'}
                   commenting={commentsOn && role === 'still' && !overlays.length}
+                  flashHotspotsRef={
+                    role === 'still' && !overlays.length && newComment !== 'place' ? flashMountHotspots : undefined
+                  }
                   onReady={onScreenReady}
                   onCommentPick={
                     newComment === 'place' && role === 'still' && !overlays.length
@@ -806,6 +829,7 @@ export function PrototypePlayer({
                     controlsEl: role === 'from' ? null : controlsEl,
                     sideEl: role === 'from' ? null : sideEl,
                   }}
+                  flowTaps={flowTaps}
                 />
               </div>
             )
@@ -867,6 +891,9 @@ export function PrototypePlayer({
                     layout={frame ? { width: frame.width, height: frame.height, scale } : undefined}
                     interactive={index === overlays.length - 1}
                     commenting={commentsOn && index === overlays.length - 1}
+                    flashHotspotsRef={
+                      index === overlays.length - 1 && readyOverlays.has(entry.key) ? flashMountHotspots : undefined
+                    }
                     onReady={() => onOverlayReady(entry)}
                   />
                 </div>
@@ -1304,7 +1331,9 @@ function ProtoScreen({
   onReady,
   onMessage,
   mount,
+  flowTaps,
   commenting,
+  flashHotspotsRef,
   onCommentPick,
 }: {
   entry: Entry
@@ -1318,6 +1347,7 @@ function ProtoScreen({
   onMountState: (key: number, src: string, state: MountLiveState) => void
   onReady: (key: number) => void
   onMessage: (data: FrameMessage) => void
+  flowTaps?: React.ReactNode
   /** a mounted screen's preview controls; an overlay has none */
   mount?: {
     mode: PreviewMode
@@ -1330,6 +1360,7 @@ function ProtoScreen({
   }
   /** the top screen while the viewer comments: clicks pin comments */
   commenting: boolean
+  flashHotspotsRef?: Ref<() => void>
   /** set while a comment is being placed: the next click picks the element under it, not the prototype */
   onCommentPick?: (hit: CommentAnchorHit) => void
 }) {
@@ -1494,12 +1525,15 @@ function ProtoScreen({
         onReady={() => latest.current.onReady(entry.key)}
         onLiveState={(state) => latest.current.onMountState(entry.key, mountUrl, state)}
         onCommentPick={onCommentPick}
+        flashHotspotsRef={flashHotspotsRef}
         onScreenMessage={(data) => {
           /* the live screen's own prototype actions, once it is ready */
           if (data.type === 'doop:proto-action' || data.type === 'doop:proto-release' || data.type === 'doop:esc')
             latest.current.onMessage(data as FrameMessage)
         }}
-      />
+      >
+        {flowTaps}
+      </MountPreview>
     )
   }
   return (
@@ -1518,6 +1552,7 @@ function ProtoScreen({
         win?.postMessage({ type: 'doop:probe', ...point, reqId }, '*')
       }}
     >
+      {shown && flowTaps}
       <iframe
         ref={iframeRef}
         className="block border-none bg-white"

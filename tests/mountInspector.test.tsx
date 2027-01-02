@@ -17,6 +17,7 @@ import { mountDraftKey, mountSourceKey, useMountDrafts } from '../src/lib/mountD
 import {
   MOUNT_PROTOCOL,
   applyMountMessage,
+  applyMountSource,
   emptyMountState,
   parseMountMessage,
   registerMountWindow,
@@ -27,6 +28,7 @@ import {
   type MountNode,
 } from '../src/lib/neutralMountBridge'
 import { useStore } from '../src/lib/store'
+import { createMountFollow } from '../src/lib/mountFollow'
 import type { Canvas } from '../shared/types'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -102,6 +104,21 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     })
   }
 
+  const menuItem = (id: string, action: string) =>
+    document.querySelector<HTMLElement>(`[data-testid="mount-stack-${action}-${id}"]`)
+
+  async function openActions(id: string) {
+    const trigger = container.querySelector(`[data-testid="mount-stack-actions-${id}"]`)
+    await act(async () => {
+      trigger!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+  }
+
+  async function choose(id: string, action: 'move-up' | 'move-down' | 'toggle' | 'remove') {
+    await openActions(id)
+    await act(async () => menuItem(id, action)!.click())
+  }
+
   it('requires explicit shared edit opt-in and can lock again', async () => {
     const shared = makeNode({ ownership: 'SHARED_COMPONENT', usedInCount: 4 })
     useStore.getState().patchMountFrame('f1', { nodes: [shared], selectedNode: shared })
@@ -120,6 +137,101 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     expect(container.querySelector<HTMLInputElement>('[data-testid="mount-prop-padding"]')?.disabled).toBe(false)
     click(Array.from(container.querySelectorAll('button')).find((el) => el.textContent === 'Lock again') ?? null)
     expect(container.querySelector<HTMLInputElement>('[data-testid="mount-prop-padding"]')?.disabled).toBe(true)
+  })
+
+  it.each([true, false])(
+    'keeps typing through an early acknowledgement and shows peer edits (local tree: %s)',
+    (echo) => {
+      act(() =>
+        root.render(
+          <TooltipProvider>
+            <TestInspector />
+          </TooltipProvider>,
+        ),
+      )
+      const input = container.querySelector<HTMLInputElement>('[data-testid="mount-prop-text"]')!
+      act(() => {
+        input.focus()
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Edite')
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      const sent = post.mock.calls.filter(([message]) => message.type === 'host:setProp').at(-1)?.[0]
+      expect(sent).toMatchObject({ nodeId: 'title', key: 'text', value: 'Edite' })
+
+      const publishTree = (revision: number, value: string) => {
+        const node = makeNode()
+        node.props.text!.value = value
+        applyMountMessage('f1', { type: 'mount:tree', revision, nodes: [node] })
+      }
+      act(() => {
+        publishTree(2, 'Edit')
+        applyMountMessage('f1', {
+          type: 'mount:propApplied',
+          reqId: sent.reqId,
+          nodeId: 'title',
+          key: 'text',
+          value: 'Edite',
+          elapsedMs: 0,
+        })
+      })
+
+      expect(useMountDrafts.getState().drafts[mountDraftKey('f1', 'title', 'text')]).toBeUndefined()
+      expect(input.value).toBe('Edite')
+
+      if (echo) {
+        act(() => publishTree(3, 'Edite'))
+        expect(input.value).toBe('Edite')
+      }
+
+      act(() => publishTree(4, 'Outside edit'))
+      expect(document.activeElement).toBe(input)
+      expect(input.value).toBe('Outside edit')
+
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, input.value + '!')
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      expect(post.mock.calls.filter(([message]) => message.type === 'host:setProp').at(-1)?.[0]).toMatchObject({
+        value: 'Outside edit!',
+      })
+    },
+  )
+
+  it('does not restore a deleted character when an older tree arrives before the acknowledgements', () => {
+    act(() =>
+      root.render(
+        <TooltipProvider>
+          <TestInspector />
+        </TooltipProvider>,
+      ),
+    )
+    const input = container.querySelector<HTMLInputElement>('[data-testid="mount-prop-text"]')!
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    const type = (value: string) => {
+      act(() => {
+        setValue.call(input, value)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      return post.mock.calls.filter(([message]) => message.type === 'host:setProp').at(-1)?.[0]
+    }
+    const acknowledge = ({ reqId, value }: { reqId: string; value: string }) =>
+      applyMountMessage('f1', { type: 'mount:propApplied', reqId, nodeId: 'title', key: 'text', value, elapsedMs: 0 })
+
+    act(() => input.focus())
+    const insert = type('Hello world!')
+    const remove = type('Hello world')
+    expect(remove).toMatchObject({ value: 'Hello world' })
+
+    const olderNode = makeNode()
+    olderNode.props.text!.value = 'Hello world!'
+    act(() => applyMountMessage('f1', { type: 'mount:tree', revision: 2, nodes: [olderNode] }))
+    act(() => acknowledge(insert))
+    expect(input.value).toBe('Hello world')
+    act(() => acknowledge(remove))
+
+    expect(useMountDrafts.getState().drafts[mountDraftKey('f1', 'title', 'text')]).toBeUndefined()
+    expect(input.value).toBe('Hello world')
+    expect(type(input.value + '?')).toMatchObject({ value: 'Hello world?' })
   })
 
   it('switches between Design and Code tabs, preserves unsent source draft, and shows unsaved dot on Code tab', async () => {
@@ -163,7 +275,7 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
       'second edited',
     )
 
-    /* Apply source and receive mount:sourceApplied with diff -> collapsible Diff preview renders */
+    /* A draft nobody typed here waits for Apply; mount:sourceApplied with diff -> collapsible Diff preview renders */
     click(container.querySelector('[data-testid="mount-source-apply"]'))
     const reqId = post.mock.calls.at(-1)![0].reqId as string
     await act(async () => {
@@ -184,6 +296,122 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     expect(container.querySelector('[data-testid="mount-source-diff"]')).toBeNull()
     click(container.querySelector('[data-testid="mount-source-diff-toggle"]'))
     expect(container.querySelector('[data-testid="mount-source-diff"]')).not.toBeNull()
+  })
+
+  it('RC-199: a view-only visitor cannot edit or apply an editable mount source', async () => {
+    const canvas = useStore.getState().canvas
+    useStore.setState({ canvas: { ...canvas!, role: 'view' } } as never)
+    try {
+      await act(async () => {
+        root.render(
+          <TooltipProvider>
+            <TestInspector />
+          </TooltipProvider>,
+        )
+      })
+      click(container.querySelector('[data-testid="mount-tab-code"]'))
+      expect(container.querySelector<HTMLTextAreaElement>('[data-testid="mount-source-editor"]')?.readOnly).toBe(true)
+      expect(container.querySelector<HTMLButtonElement>('[data-testid="mount-source-apply"]')?.disabled).toBe(true)
+      expect(container.querySelector<HTMLButtonElement>('[data-testid="mount-source-reset"]')?.disabled).toBe(true)
+      expect(container.querySelector('[data-testid="mount-source-status"]')?.textContent).toBe('View only')
+      post.mockClear()
+      expect(applyMountSource('f1', 'first line\nedited\nthird line')).toBe(false)
+      expect(post).not.toHaveBeenCalled()
+    } finally {
+      useStore.setState({ canvas })
+    }
+  })
+
+  const sentTypes = () => post.mock.calls.map(([msg]) => (msg as { type: string }).type)
+
+  it('RC-199: a code Reset keeps the mount ready with its session, live edits and capabilities, and Follow still applies a claimed peer', async () => {
+    const OPEN = '{"open":true,"claimed":false}'
+    const CLAIMED = '{"open":true,"claimed":true}'
+    const st = useStore.getState().mountFrames.f1!
+    useStore.getState().patchMountFrame('f1', {
+      capabilities: ['session', 'playback', 'viewportCrop'],
+      session: OPEN,
+      liveEdited: true,
+      source: { ...st.source!, modified: true },
+    })
+    const follow = createMountFollow({ toMount: (f, s) => toMount.push([f, s]), toRoom: () => {} })
+    const toMount: [string, string | null][] = []
+    const peer = (session: string) => ({
+      a: { clientId: 'a', name: 'a', color: '#000', kind: 'user' as const, mountSessions: { f1: session } },
+    })
+    let prev = { following: null as string | null, mountFrames: {}, presences: {}, roomJoin: 0 }
+    const go = (patch: Partial<typeof prev>) => {
+      const next = { ...prev, ...patch }
+      follow.step(next as never, prev as never)
+      prev = next
+    }
+    go({ roomJoin: 1, presences: peer(OPEN), mountFrames: { ...useStore.getState().mountFrames } })
+    go({ following: 'a' })
+
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <TestInspector />
+        </TooltipProvider>,
+      )
+    })
+    click(container.querySelector('[data-testid="mount-tab-code"]'))
+    click(container.querySelector('[data-testid="mount-source-reset"]'))
+    post.mockClear()
+    click(container.querySelector('[data-testid="mount-source-reset-confirm"]'))
+    /* the mount drops its draft in place: no reload is announced, so nothing the page knows about it is thrown away */
+    expect(sentTypes()).toEqual(['host:reset', 'host:requestSource'])
+    const after = useStore.getState().mountFrames.f1!
+    expect(after).toMatchObject({
+      ready: true,
+      session: OPEN,
+      liveEdited: true,
+      capabilities: ['session', 'playback', 'viewportCrop'],
+    })
+
+    go({ mountFrames: { ...useStore.getState().mountFrames } })
+    go({ presences: peer(CLAIMED) })
+    expect(toMount.at(-1)).toEqual(['f1', CLAIMED])
+  })
+
+  it('RC-199: a Reset confirmation sends nothing once the visitor can no longer edit or the open file changed', async () => {
+    const canvas = useStore.getState().canvas
+    const st = useStore.getState().mountFrames.f1!
+    useStore.getState().patchMountFrame('f1', { source: { ...st.source!, modified: true } })
+    try {
+      await act(async () => {
+        root.render(
+          <TooltipProvider>
+            <TestInspector />
+          </TooltipProvider>,
+        )
+      })
+      click(container.querySelector('[data-testid="mount-tab-code"]'))
+      click(container.querySelector('[data-testid="mount-source-reset"]'))
+      expect(container.querySelector('[data-testid="mount-source-reset-confirm"]')).not.toBeNull()
+      post.mockClear()
+      /* downgraded to viewer while the confirmation is open */
+      act(() => useStore.setState({ canvas: { ...canvas!, role: 'view' } } as never))
+      const confirm = container.querySelector('[data-testid="mount-source-reset-confirm"]')
+      if (confirm) click(confirm)
+      expect(sentTypes()).not.toContain('host:reset')
+
+      /* editor again, but another file opened under the confirmation */
+      act(() => useStore.setState({ canvas }))
+      click(container.querySelector('[data-testid="mount-source-reset"]'))
+      expect(container.querySelector('[data-testid="mount-source-reset-confirm"]')).not.toBeNull()
+      act(() =>
+        useStore.getState().patchMountFrame('f1', {
+          source: { ...st.source!, filePath: 'src/Other.txt', sha256: 'sha-other', modified: true },
+        }),
+      )
+      post.mockClear()
+      const stale = container.querySelector('[data-testid="mount-source-reset-confirm"]')
+      if (stale) click(stale)
+      expect(sentTypes()).not.toContain('host:reset')
+    } finally {
+      useStore.setState({ canvas })
+    }
   })
 
   it('renders the glass MountControlBar with host-only controls, and env / playback only when advertised', async () => {
@@ -306,15 +534,15 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     })
 
     expect(container.querySelector('[data-testid="mount-stack-section"]')?.textContent).toContain('Modifiers')
-    expect(container.querySelector('[data-testid="mount-stack-chip-stack-1"]')?.textContent).toContain('Spacing(8)')
+    expect(container.querySelector('[data-testid="mount-stack-chip-stack-1"]')?.textContent).toBe('Spacing 8')
     expect(container.querySelector('[data-testid="mount-stack-custom-stack-1"]')).toBeNull()
 
-    click(container.querySelector('[data-testid="mount-stack-move-down-stack-1"]'))
+    await choose('stack-1', 'move-down')
     expect(post.mock.calls.at(-1)![0]).toMatchObject({
       type: 'host:reorderStack',
       itemIds: ['stack-2', 'stack-1'],
     })
-    click(container.querySelector('[data-testid="mount-stack-toggle-stack-1"]'))
+    await choose('stack-1', 'toggle')
     expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:toggleStackItem', enabled: false })
 
     click(container.querySelector('[data-testid="mount-stack-add"]'))
@@ -329,7 +557,7 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:addStackItem', catalogId: 'custom-shadow' })
     expect(useStore.getState().selectedElement).toBeNull()
 
-    click(container.querySelector('[data-testid="mount-stack-remove-stack-1"]'))
+    await choose('stack-1', 'remove')
     expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:removeStackItem', itemId: 'stack-1' })
   })
 
@@ -381,10 +609,11 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     expect(el('mount-stack-preview-p1')?.getAttribute('aria-label')).toBe('Preview')
     expect(el('mount-stack-preview-m0')).toBeNull()
     expect(el('mount-stack-refusal')?.textContent).toContain('padding is set in Kotlin')
-    expect(el('mount-stack-move-down-m0')!.disabled).toBe(true)
-    expect(el('mount-stack-move-up-p1')!.disabled).toBe(true)
-    expect(el('mount-stack-toggle-m0')!.disabled).toBe(true)
-    click(el('mount-stack-move-down-p1'))
+    /* an authored item offers no action; p1 cannot move above it */
+    expect(el('mount-stack-actions-m0')).toBeNull()
+    await openActions('p1')
+    expect(menuItem('p1', 'move-up')!.hasAttribute('data-disabled')).toBe(true)
+    await act(async () => menuItem('p1', 'move-down')!.click())
     expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:reorderStack', itemIds: ['m0', 'p2', 'p1'] })
 
     const canvas = useStore.getState().canvas
@@ -392,8 +621,7 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     try {
       await paint()
       expect(el('mount-stack-add')!.disabled).toBe(true)
-      for (const id of ['toggle-p1', 'remove-p1', 'move-down-p1', 'move-up-p2'])
-        expect(el(`mount-stack-${id}`)!.disabled).toBe(true)
+      for (const id of ['p1', 'p2']) expect(el(`mount-stack-actions-${id}`)).toBeNull()
     } finally {
       useStore.setState({ canvas })
     }
@@ -436,7 +664,7 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     }
     const el = (id: string) => container.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)
     await paint(makeNode({ stack: [p1], stackCode: 'Modifier.padding(16.dp)', stackUndo: 2 }))
-    expect(el('mount-stack-chip-p1')?.textContent).toBe('padding(16.dp)')
+    expect(el('mount-stack-chip-p1')?.textContent).toBe('padding 16.dp')
     const code = el('mount-stack-code')!
     expect(code.textContent).toBe('Modifier.padding(16.dp)')
     expect(code.tagName).toBe('PRE')

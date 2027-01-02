@@ -18,6 +18,7 @@ import type { ComponentDef, ComponentSnapshot, LibraryComponent } from '../../sh
 import type { DesignToken, TokenType } from '../../shared/designTokens.ts'
 import { parseRunnerPick } from '../../shared/agentRunner.ts'
 import { byStack } from '../../shared/frameStack.ts'
+import { frameMountSource } from '../../shared/mountPages.ts'
 import { unloadHtml } from '../frameHtml.ts'
 import { definitionSerial, restingHtml } from '../frameRest.ts'
 import { WorkBudgetError } from '../workBudget.ts'
@@ -148,13 +149,37 @@ function canvasColumns(c: Canvas) {
   }
 }
 
+const canvasWrites = new Map<string, QueuedWrite>()
+
 export function saveCanvas(c: Canvas) {
-  swallow(
+  const columns = canvasColumns(c)
+  void queueRowWrite(canvasWrites, c.id, c.id, () =>
     db
       .insert(t.canvases)
-      .values({ id: c.id, ...canvasColumns(c), createdAt: c.createdAt })
-      .onConflictDoUpdate({ target: t.canvases.id, set: canvasColumns(c) }),
+      .values({ id: c.id, ...columns, createdAt: c.createdAt })
+      .onConflictDoUpdate({ target: t.canvases.id, set: columns }),
   )
+}
+
+export async function saveCanvasTrash(
+  id: string,
+  previous: number | undefined,
+  deletedAt: number | null,
+  deletedBy: string | null,
+) {
+  const rows = await queueRowWrite(canvasWrites, id, id, () =>
+    db
+      .update(t.canvases)
+      .set({ deletedAt, deletedBy })
+      .where(
+        and(
+          eq(t.canvases.id, id),
+          previous === undefined ? isNull(t.canvases.deletedAt) : eq(t.canvases.deletedAt, previous),
+        ),
+      )
+      .returning({ id: t.canvases.id }),
+  )
+  return rows.length > 0
 }
 
 /** A canvas's deleted pages (soft delete, CHE-5306). Kept off `saveCanvas` so
@@ -213,6 +238,7 @@ async function writeCanvasCopy(c: Canvas, authors: PageAuthorInput[]): Promise<v
           lockedBy: frame.lockedBy ?? null,
           lockedAt: frame.lockedAt ?? null,
           lockReason: frame.lockReason ?? null,
+          nonScreenReason: frame.nonScreenReason ?? null,
           z: frame.z ?? null,
           rotation: frame.rotation ?? null,
         })),
@@ -906,6 +932,7 @@ function frameInsertRow(frame: Frame) {
     lockedBy: frame.lockedBy ?? null,
     lockedAt: frame.lockedAt ?? null,
     lockReason: frame.lockReason ?? null,
+    nonScreenReason: frame.nonScreenReason ?? null,
     z: frame.z ?? null,
     rotation: frame.rotation ?? null,
   }
@@ -1134,6 +1161,7 @@ function frameRowOf(f: Frame) {
     lockedBy: f.lockedBy ?? null,
     lockedAt: f.lockedAt ?? null,
     lockReason: f.lockReason ?? null,
+    nonScreenReason: f.nonScreenReason ?? null,
     z: f.z ?? null,
     rotation: f.rotation ?? null,
     approval: f.approval ?? null,
@@ -1268,11 +1296,16 @@ const frameMetaColumns = {
   lockedBy: t.frames.lockedBy,
   lockedAt: t.frames.lockedAt,
   lockReason: t.frames.lockReason,
+  nonScreenReason: t.frames.nonScreenReason,
   z: t.frames.z,
   rotation: t.frames.rotation,
   approval: t.frames.approval,
   deletedAt: t.frames.deletedAt,
   archiveOrigin: t.frames.archiveOrigin,
+  // Project only a mount tag. Keep the full document on disk until its page is opened.
+  mountTag: sql<
+    string | null
+  >`substring(${t.frames.html} from ${String.raw`(?i)(<meta(?=[[:space:]])[^>]*[[:space:]]name[[:space:]]*=[[:space:]]*["'](?:doop-extension-mount|doop-mount|doop-missing-screen)["'][^>]*>)`})`,
 }
 
 /* Frame design history: one row per burst boundary (see actions.ts), newest
@@ -1628,18 +1661,24 @@ export async function listAttestationRun(runId: string): Promise<AttestationRow[
   return rows.map(({ id: _id, ...row }) => ({ ...row, result: row.result === 'complete' ? 'complete' : 'incomplete' }))
 }
 
-export function deleteCanvas(canvasId: string) {
+export function deleteCanvas(canvasId: string, frameIds: readonly string[] = []) {
+  const framesSettled = Promise.all(
+    frameIds.map((id) => {
+      const settled = settleFrameWrites(id)
+      forgetFrame(id)
+      return settled
+    }),
+  )
   /* refs must go before the frames rows the subquery reads */
   swallow(
-    db
-      .delete(t.assetRefs)
-      .where(
-        inArray(
-          t.assetRefs.frameId,
-          db.select({ id: t.frames.id }).from(t.frames).where(eq(t.frames.canvasId, canvasId)),
-        ),
-      )
-      .then(() => db.delete(t.frames).where(eq(t.frames.canvasId, canvasId))),
+    framesSettled.then(() =>
+      db.transaction(async (tx) => {
+        const frameRows = tx.select({ id: t.frames.id }).from(t.frames).where(eq(t.frames.canvasId, canvasId))
+        await tx.delete(t.assetRefs).where(inArray(t.assetRefs.frameId, frameRows))
+        await tx.delete(t.frameWriteKeys).where(inArray(t.frameWriteKeys.frameId, frameRows))
+        await tx.delete(t.frames).where(eq(t.frames.canvasId, canvasId))
+      }),
+    ),
   )
   /* a queued task or feedback write (a run's reply, then its completion)
      would otherwise re-insert its row after the delete */
@@ -1669,18 +1708,15 @@ export function deleteCanvas(canvasId: string) {
   swallow(
     pendingTokenWrites(canvasId).then(() => db.delete(t.designTokens).where(eq(t.designTokens.canvasId, canvasId))),
   )
-  swallow(
-    pendingVersionWrites((_, c) => c === canvasId).then(() =>
-      db.delete(t.frameVersions).where(eq(t.frameVersions.canvasId, canvasId)),
-    ),
-  )
+  swallow(framesSettled.then(() => db.delete(t.frameVersions).where(eq(t.frameVersions.canvasId, canvasId))))
   swallow(db.delete(t.pageSnapshots).where(eq(t.pageSnapshots.canvasId, canvasId)))
+  swallow(db.delete(t.mountShots).where(eq(t.mountShots.canvasId, canvasId)))
   swallow(db.delete(t.snapshotBlobs).where(eq(t.snapshotBlobs.canvasId, canvasId)))
   swallow(db.delete(t.memoryReferences).where(eq(t.memoryReferences.canvasId, canvasId)))
   swallow(db.delete(t.decisions).where(eq(t.decisions.canvasId, canvasId)))
   swallow(db.delete(t.memoryProposals).where(eq(t.memoryProposals.canvasId, canvasId)))
   swallow(db.delete(t.canvasMembers).where(eq(t.canvasMembers.canvasId, canvasId)))
-  swallow(db.delete(t.canvases).where(eq(t.canvases.id, canvasId)))
+  void queueRowWrite(canvasWrites, canvasId, canvasId, () => db.delete(t.canvases).where(eq(t.canvases.id, canvasId)))
 }
 
 /* ------------------------------------------------------------------ */
@@ -1878,10 +1914,11 @@ interface QueuedWrite {
 }
 
 /** Chain `write` after the row's earlier writes, in order. */
-function queueRowWrite(queue: Map<string, QueuedWrite>, id: string, canvasId: string, write: () => Promise<unknown>) {
+function queueRowWrite<T>(queue: Map<string, QueuedWrite>, id: string, canvasId: string, write: () => Promise<T>) {
   const queued = (queue.get(id)?.write ?? Promise.resolve()).then(write, write)
   queue.set(id, { canvasId, write: queued })
   swallow(queued.finally(() => queue.get(id)?.write === queued && queue.delete(id)))
+  return queued
 }
 
 /** Settles once every write queued so far for this canvas's rows has. */
@@ -1940,7 +1977,7 @@ export function saveTask(canvasId: string, task: AgentTask) {
           reply: row.reply,
         },
       })
-  queueRowWrite(taskWrites, task.id, canvasId, write)
+  void queueRowWrite(taskWrites, task.id, canvasId, write)
 }
 
 /* One feedback row is often saved twice in a row (its reply, then its
@@ -1984,7 +2021,7 @@ export function saveFeedback(fb: TaskFeedback) {
           reply: row.reply,
         },
       })
-  queueRowWrite(feedbackWrites, fb.id, fb.canvasId, write)
+  void queueRowWrite(feedbackWrites, fb.id, fb.canvasId, write)
 }
 
 type CommentRow = typeof t.comments.$inferSelect
@@ -2426,6 +2463,7 @@ export async function hydrate(): Promise<Hydrated> {
     ...(c.copyCount ? { copyCount: c.copyCount } : {}),
     ...(c.workspaceId ? { workspaceId: c.workspaceId } : {}),
     ...(c.projectId ? { projectId: c.projectId } : {}),
+    ...(c.deletedAt != null ? { deletedAt: c.deletedAt, deletedBy: c.deletedBy ?? undefined } : {}),
     createdAt: c.createdAt,
     updatedAt: c.updatedAt,
     frames: [],
@@ -2442,10 +2480,12 @@ export async function hydrate(): Promise<Hydrated> {
     return entry
   }
   for (const c of canvasRows) if (c.deletedPages?.length) trashOf(c.id).pages = c.deletedPages
-  for (const { deletedAt, archiveOrigin, ...f } of frameRows) {
+  for (const { deletedAt, archiveOrigin, mountTag, ...f } of frameRows) {
+    const mountSource = mountTag ? frameMountSource({ html: mountTag }) : undefined
     const frame = {
       ...f,
       ...(archiveOrigin ? { archiveOrigin } : {}),
+      ...(mountSource ? { mountSource } : {}),
       pageId: f.pageId ?? undefined,
       demo: f.demo ?? undefined,
       hidden: f.hidden ?? undefined,
@@ -2455,6 +2495,7 @@ export async function hydrate(): Promise<Hydrated> {
       lockedBy: f.lockedBy ?? undefined,
       lockedAt: f.lockedAt ?? undefined,
       lockReason: f.lockReason ?? undefined,
+      nonScreenReason: f.nonScreenReason ?? undefined,
       z: f.z ?? undefined,
       rotation: f.rotation ?? undefined,
       ...(deletedAt != null ? { deletedAt } : {}),

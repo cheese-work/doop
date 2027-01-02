@@ -43,4 +43,9 @@ export const preview: Catalog['preview'] = {
   frameFailed: 'A prévia não carregou',
   frameFailedHint: 'Nada chegou da tela em {seconds} s.',
   frameRetry: 'Tentar de novo',
+  signInToSee: 'Entre para ver esta prévia',
+  loadingLayers: 'Carregando camadas…',
+  notPublished: 'Prévia ainda não publicada para {target}',
+  notLoaded: 'A prévia de {target} não carregou',
+  notPublishedHint: 'Confira o build no CI ou escolha outra tela publicada.',
 }

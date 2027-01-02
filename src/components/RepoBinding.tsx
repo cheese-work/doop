@@ -18,7 +18,7 @@ function readError(error: string, t: ReturnType<typeof useT>): string {
 
 /** The canvas's GitHub repo/branch binding, as the Layers panel's footer:
  *  repo@branch, the short head SHA with when Doop last checked it, and when a
- *  repo import last landed (never, until one does). It sits in the panel, not
+ *  repo import last landed (no row until one does). It sits in the panel, not
  *  the canvas bar, which has no room to spare at laptop widths. Shows nothing
  *  when no repo is connected or the viewer may not see the connections.
  *  Layout A of the approved design (canvas adlL0H0xq0 v1797850027692): a row
@@ -63,9 +63,8 @@ export function RepoBinding({ canvasId }: { canvasId: string }) {
   const checked = binding.checkedAt
     ? t('canvas.repoHeadChecked', { when: timeAgo(binding.checkedAt) })
     : t('canvas.repoNoHead')
-  const synced = binding.lastSyncedAt
-    ? t('canvas.repoSynced', { when: timeAgo(binding.lastSyncedAt) })
-    : t('canvas.repoNeverSynced')
+  /* no sync row until an import has landed: there is nothing to report (RC-344) */
+  const synced = binding.lastSyncedAt ? t('canvas.repoSynced', { when: timeAgo(binding.lastSyncedAt) }) : null
   const row = 'flex min-w-0 items-baseline gap-1.5'
   const glyph = 'flex-none self-start mt-0.5'
   return (
@@ -95,12 +94,14 @@ export function RepoBinding({ canvasId }: { canvasId: string }) {
           {checked}
         </span>
       </div>
-      <div className={row} data-binding-row="synced">
-        <ClockIcon size="rail" className={glyph} />
-        <span className="min-w-0" data-binding-synced>
-          {synced}
-        </span>
-      </div>
+      {synced && (
+        <div className={row} data-binding-row="synced">
+          <ClockIcon size="rail" className={glyph} />
+          <span className="min-w-0" data-binding-synced>
+            {synced}
+          </span>
+        </div>
+      )}
       {binding.error && (
         <div data-binding-error className="pt-0.5 pl-5 text-warning-ink">
           {readError(binding.error, t)}

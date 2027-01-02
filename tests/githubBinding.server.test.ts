@@ -16,6 +16,7 @@ const SHA_2 = 'b'.repeat(40)
 
 let head = SHA_1
 let headStatus = 200
+let pullsStatus = 200
 const asked: string[] = []
 /* while set, branch-head reads wait here until the test answers them, so two
    reads can be finished in either order */
@@ -34,6 +35,19 @@ function startFakeGithub(): Promise<HttpServer> {
       if (holdHeads)
         return void held.push((sha) => res.writeHead(200, { 'content-type': 'application/vnd.github.sha' }).end(sha))
       return res.writeHead(200, { 'content-type': 'application/vnd.github.sha' }).end(head)
+    }
+    const answer = (body: unknown) =>
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+    if (url.pathname === '/repos/tevo-studio/sa004-vpn/branches')
+      return answer([{ name: 'main', commit: { sha: SHA_1 } }])
+    if (url.pathname === '/repos/tevo-studio/sa004-vpn/pulls') {
+      if (pullsStatus !== 200) return res.writeHead(pullsStatus).end()
+      const pull = (number: number, repo: string) => ({
+        number,
+        title: `PR ${number}`,
+        head: { ref: `topic-${number}`, sha: SHA_2, repo: { full_name: repo } },
+      })
+      return answer([pull(1, 'Tevo-Studio/sa004-vpn'), pull(2, 'someone/fork')])
     }
     res.writeHead(404).end()
   })
@@ -64,6 +78,35 @@ describe('canvas ↔ GitHub repo/branch binding', () => {
     owner = await new Client(server).signUp('bind-owner@test.dev', 'Owner')
     stranger = await new Client(server).signUp('bind-stranger@test.dev', 'Stranger')
     canvasId = (await (await owner.post('/api/canvases', { name: 'SA004 pilot' })).json()).id
+  })
+
+  it('offers branches and same-repository pull requests to build, never a fork (RC-503)', async () => {
+    const id = (await (await owner.post('/api/canvases', { name: 'build choices' })).json()).id
+    const path = `/api/canvases/${id}/github/build-choices`
+    expect(await (await owner.get(path)).json()).toEqual({ choices: null })
+    await owner.post(`/api/canvases/${id}/github`, { repo: 'tevo-studio/sa004-vpn', token: TOKEN })
+
+    const res = await owner.get(path)
+    const text = await res.text()
+    expect(text).not.toContain(TOKEN)
+    expect(JSON.parse(text).choices).toEqual({
+      repo: 'tevo-studio/sa004-vpn',
+      branch: 'main',
+      branches: [{ name: 'main', sha: SHA_1 }],
+      pulls: [{ number: 1, title: 'PR 1', branch: 'topic-1', sha: SHA_2 }],
+      builderConnected: false,
+    })
+
+    pullsStatus = 403
+    const { choices } = await (await owner.get(path)).json()
+    pullsStatus = 200
+    expect(choices).toMatchObject({ pulls: [], pullsError: expect.stringContaining('may not read pull requests') })
+
+    expect((await stranger.get(path)).status).toBeGreaterThanOrEqual(403)
+
+    /* builds are off by default: nothing to ask for and no door for a builder */
+    expect((await owner.post(`/api/canvases/${id}/github/builds`, { branch: 'main' })).status).toBe(404)
+    expect((await owner.post('/api/service/screen-builds/next', {})).status).toBe(404)
   })
 
   it('reports no binding for a canvas with no repo connected', async () => {

@@ -1,5 +1,6 @@
 import { useStore } from './store'
 import { frameHtmlReady } from './pages'
+import type { BuildChoices, BuildJob } from '../../shared/mountApps'
 import type { InstanceSettings, InstanceSettingsPatch } from '../../shared/instanceSettings'
 import { beginFrameSave } from './frameSaves'
 import { COMPOSES_HEADER } from '../../shared/frameCompose'
@@ -17,6 +18,7 @@ import type {
   ActivityItem,
   ClientCanvas,
   CanvasMeta,
+  TrashedCanvas,
   CanvasPageInfo,
   CardScope,
   CommunityCategory,
@@ -25,6 +27,7 @@ import type {
   ElementComment,
   Frame,
   FrameVersion,
+  MountComparison,
   FrameVersionInfo,
   GithubImportRunner,
   LibraryPublishPolicy,
@@ -245,9 +248,19 @@ export interface GithubBinding extends Omit<GithubConnectionInfo, 'frames'> {
   error?: string
 }
 
-export interface InstallationRepo {
+interface InstallationRepo {
   fullName: string
   private: boolean
+}
+
+/** One account the GitHub App sits on, with the repos this person may reach there. */
+export interface InstallationAccount {
+  installationId: string
+  account: string
+  organization: boolean
+  allRepos: boolean
+  manageUrl: string
+  repos: InstallationRepo[]
 }
 
 export interface RepoScreen {
@@ -265,15 +278,23 @@ export interface RepoManifest {
   framework: string | null
   screens: RepoScreen[]
   truncated: boolean
+  /** an Android or Xcode project: its Compose or SwiftUI screens are not detected */
+  native?: boolean
+  /** nothing could build an import for this person yet */
+  needsAgent?: boolean
+  /** the Gemini cloud pilot is selected for this person, and it cannot import */
+  geminiPilot?: boolean
 }
 
-/** An import queues board cards — nothing lands on the canvas until the
- *  Doop Agent finishes each one. `rejected` lists selections the server no
- *  longer finds in the repo manifest. */
+/** Committed HTML lands as frames. Sketches and design systems go to the board. */
 export interface GithubImportResult {
   cards: string[]
   rejected: string[]
-  /** who carries the cards out (absent from a server before this) */
+  frames?: string[]
+  failures?: { route: string; error: string }[]
+  /** The HTML was handled, and the remaining selection still needs an agent. */
+  needsAgent?: true
+  /** Who carries out the queued cards. */
   runner?: GithubImportRunner
   /** cards that were waiting for their own agent, now the Doop Agent's */
   handedOver?: number
@@ -599,6 +620,9 @@ export const api = {
   listCanvases: () => req<CanvasMeta[]>('/api/canvases'),
   getCanvas: (id: string) => req<ClientCanvas>(`/api/canvases/${id}`),
   deleteCanvas: (id: string) => req(`/api/canvases/${id}`, { method: 'DELETE' }),
+  listCanvasTrash: () => req<TrashedCanvas[]>('/api/canvas-trash'),
+  restoreCanvas: (id: string) => req(`/api/canvases/${id}/restore`, { method: 'POST' }),
+  purgeCanvas: (id: string) => req(`/api/canvases/${id}/forever`, { method: 'DELETE' }),
   homeActivity: () => req<HomeActivity[]>('/api/home/activity'),
   createCanvas: (name: string, workspaceId?: string) =>
     req<ClientCanvas>('/api/canvases', { method: 'POST', body: JSON.stringify({ name, workspaceId }) }),
@@ -646,6 +670,11 @@ export const api = {
   listGithubConnections: (canvasId: string) => req<GithubConnectionInfo[]>(`/api/canvases/${canvasId}/github`),
   githubBinding: (canvasId: string) =>
     req<{ binding: GithubBinding | null }>(`/api/canvases/${canvasId}/github/binding`),
+  githubBuildChoices: (canvasId: string) =>
+    req<{ choices: BuildChoices | null }>(`/api/canvases/${canvasId}/github/build-choices`),
+  githubBuilds: (canvasId: string) => req<{ jobs: BuildJob[] }>(`/api/canvases/${canvasId}/github/builds`),
+  startGithubBuild: (canvasId: string, pick: { branch: string } | { pull: number }) =>
+    req<{ job: BuildJob }>(`/api/canvases/${canvasId}/github/builds`, { method: 'POST', body: JSON.stringify(pick) }),
   connectGithub: (canvasId: string, input: { repo: string; token?: string; pass?: string; branch?: string }) =>
     req<GithubConnectionInfo>(`/api/canvases/${canvasId}/github`, { method: 'POST', body: JSON.stringify(input) }),
   githubAppInfo: () =>
@@ -653,7 +682,13 @@ export const api = {
   startGithubInstall: (canvasId: string) =>
     req<{ url: string }>(`/api/canvases/${canvasId}/github/app/start`, { method: 'POST' }),
   listInstallationRepos: (canvasId: string, pass: string) =>
-    req<InstallationRepo[]>(`/api/canvases/${canvasId}/github/app/repos?pass=${encodeURIComponent(pass)}`),
+    req<InstallationAccount[]>(`/api/canvases/${canvasId}/github/app/repos?pass=${encodeURIComponent(pass)}`),
+  /** A pass from the remembered GitHub sign-in, or null when there is none. */
+  resumeGithub: (canvasId: string) =>
+    req<{ pass: string | null; remembered: boolean }>(`/api/canvases/${canvasId}/github/app/resume`, {
+      method: 'POST',
+    }),
+  forgetGithubLogin: () => req('/api/github/app/login', { method: 'DELETE' }),
   deleteGithubConnection: (canvasId: string, connId: string) =>
     req(`/api/canvases/${canvasId}/github/${connId}`, { method: 'DELETE' }),
   analyzeGithub: (canvasId: string, connId: string) =>
@@ -928,6 +963,13 @@ export const api = {
       body: JSON.stringify({ status, expectedUpdatedAt }),
     }),
   /* design history: the states earlier edits replaced, newest first (no HTML) */
+  mountComparison: (frameId: string) => req<MountComparison>(`/api/frames/${frameId}/mount-shots`),
+  keepMountShot: (frameId: string, mountUrl: string, buildId: string, png: Blob) =>
+    req(`/api/frames/${frameId}/mount-shots?${new URLSearchParams({ mountUrl, buildId })}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'image/png' },
+      body: png,
+    }),
   frameVersions: (frameId: string) => req<FrameVersionInfo[]>(`/api/frames/${frameId}/versions`),
   frameVersion: (frameId: string, versionId: string) =>
     req<FrameVersion>(`/api/frames/${frameId}/versions/${versionId}`),

@@ -87,33 +87,37 @@ describe.skipIf(!findBrowserPath())('the Layers panel and the bar while reviewin
     )
   }, 20_000)
 
-  it('folds the no-ledger notice to one line while a frame is under review, and opens it on request', async () => {
-    await showCanvasPage(page, [plain('a', 'Alpha')], '?frame=a', PAGES)
-    await page.waitForSelector('[data-ledger-toggle]')
-    expect(await page.$('[data-ledger-notice]')).toBeNull()
-    expect(await page.$eval('[data-ledger-toggle]', (el) => el.getAttribute('aria-expanded'))).toBe('false')
-    expect(await page.$eval('[data-ledger-toggle]', (el) => (el as HTMLElement).innerText)).toContain('No ledger page')
-
-    await page.click('[data-ledger-toggle]')
-    await page.waitForSelector('[data-ledger-notice]')
-    expect(await page.$eval('[data-ledger-toggle]', (el) => el.getAttribute('aria-expanded'))).toBe('true')
+  it('puts no ledger notice above the tree on a canvas with no ledger page', async () => {
+    await showCanvasPage(page, [plain('a', 'Alpha')], '', PAGES)
+    await page.waitForSelector('[data-row-key="a"]')
+    expect(await page.$eval('[data-slot="pages-panel"]', (el) => (el as HTMLElement).innerText)).not.toContain('ledger')
   })
 
-  it('keeps the no-ledger notice open when nothing is under review', async () => {
-    await showCanvasPage(page, [plain('a', 'Alpha')], '', PAGES)
-    await page.waitForSelector('[data-ledger-notice]')
+  it('keeps the tree the same height when a row is picked, so nothing appears under the pointer', async () => {
+    await showCanvasPage(page, [plain('a', 'Alpha'), plain('b', 'Beta', 420)], '', PAGES)
+    await page.evaluate(() =>
+      (window as unknown as { canvasPageHarness: { connect: () => void } }).canvasPageHarness.connect(),
+    )
+    const archive = 'button[aria-label="Archive selected"]'
+    await page.waitForSelector(`${archive}:disabled`)
+    await new Promise((r) => setTimeout(r, 300))
+    const height = () => page.$eval('[role="tree"]', (el) => el.getBoundingClientRect().height)
+    const before = await height()
+    await page.click('[data-row-key="a"]')
+    await page.waitForSelector(`${archive}:not(:disabled)`)
+    await new Promise((r) => setTimeout(r, 300))
+    expect(await height()).toBe(before)
   })
 
   it('leaves the tree where it is when a row is picked, so a double-click renames the row it started on', async () => {
     await showCanvasPage(page, [plain('a', 'Alpha'), plain('b', 'Beta', 420)], '', PAGES)
-    await page.waitForSelector('[data-ledger-notice]')
     const row = '[data-row-key="a"]'
+    await page.waitForSelector(row)
     const top = () => page.$eval(row, (el) => el.getBoundingClientRect().top)
     const before = await top()
     await page.click(row)
     await new Promise((r) => setTimeout(r, 300))
     expect(await top()).toBe(before)
-    expect(await page.$('[data-ledger-notice]')).not.toBeNull()
   })
 
   it('keeps the tree still on a canvas with several pages, where a pick can be moved to another page', async () => {

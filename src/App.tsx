@@ -1,9 +1,6 @@
 import { startLocalAgent } from './lib/localAgent'
 import { navigate } from './lib/navigate'
-import { useEffect, useRef, useState } from 'react'
-import { Home } from './pages/Home'
-import { Community } from './pages/Community'
-import { Settings } from './pages/Settings'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { CanvasPage } from './pages/CanvasPage'
 import { PrototypePage } from './pages/PrototypePage'
 import { AuthPage } from './pages/AuthPage'
@@ -19,17 +16,12 @@ import { DesktopCodexSetup } from './pages/DesktopCodexSetup'
 import { CODEX_SETUP_PATH } from './lib/codexConnection'
 import { OAuthConsent } from './pages/OAuthConsent'
 import { DESKTOP_HANDOFF_PATH, DESKTOP_SIGNIN_PATH } from './lib/desktopAuth'
-import { Admin } from './pages/Admin'
-import { Automations } from './pages/Automations'
-import { AutomationEditor } from './pages/AutomationEditor'
-import { Integrations } from './pages/Integrations'
-import { Workspace } from './pages/Workspace'
 import { UpgradeHost } from './components/UpgradeHost'
 import { FeedbackHost } from './components/FeedbackModal'
 import { authClient } from './lib/auth'
 import { useStore } from './lib/store'
 import { setName } from './lib/identity'
-import { posthog, setSupportWidgetVisible, syncReplayForUser, suspendAnalyticsWhileImpersonating } from './lib/posthog'
+import { posthog, setSupportWidgetVisible, suspendAnalyticsWhileImpersonating } from './lib/posthog'
 import { useMe } from './lib/me'
 import { adminApi } from './lib/api'
 import { Button } from './components/ui/button'
@@ -42,6 +34,19 @@ import { setTabsUser } from './lib/desktop'
 import { isDesktopShell } from './lib/shell'
 import { SIGNUP_PARAM, parseSignupMethod } from '../shared/firstCanvas'
 import { useT } from './lib/i18n'
+
+import { ErrorFallback } from './components/ui/error-boundary'
+
+/* A direct canvas visit needs none of the dashboard. Keep its routes together
+   so moving between them only pays for one import. React caches a rejected
+   lazy import, and a deploy may have retired the chunk, so retry from HTML. */
+const DashboardRoutes = lazy(() =>
+  import('./DashboardRoutes').catch(() => ({
+    default: () => (
+      <ErrorFallback className="fixed left-1/2 top-1/2 -translate-x-1/2" retry={() => location.reload()} />
+    ),
+  })),
+)
 
 export { navigate }
 
@@ -121,8 +126,7 @@ export function App() {
 
     if (identifiedUserId.current === user.id) return
     if (identifiedUserId.current) posthog.reset()
-    posthog.identify(user.id, { email: user.email, name: user.name })
-    syncReplayForUser(user.email)
+    posthog.identify(user.id)
     identifiedUserId.current = user.id
     reportProviderSignup()
   }, [session?.user, me])
@@ -223,22 +227,10 @@ export function App() {
     <CliConnect email={session.user.email} />
   ) : path === '/oauth/consent' ? (
     <OAuthConsent email={session.user.email} />
-  ) : path.startsWith('/admin') ? (
-    <Admin />
-  ) : path.startsWith('/settings') ? (
-    <Settings />
-  ) : path.startsWith('/community') ? (
-    <Community />
-  ) : path.startsWith('/integrations') ? (
-    <Integrations />
-  ) : path.match(/^\/w\/([^/]+)/) ? (
-    <Workspace workspaceId={path.match(/^\/w\/([^/]+)/)![1]!} key={path} />
-  ) : path.match(/^\/automations\/([^/]+)/) ? (
-    <AutomationEditor automationId={path.match(/^\/automations\/([^/]+)/)![1]!} key={path} />
-  ) : path.startsWith('/automations') ? (
-    <Automations />
   ) : (
-    <Home />
+    <Suspense fallback={<AuthScreen />}>
+      <DashboardRoutes path={path} />
+    </Suspense>
   )
   const page = (
     <>

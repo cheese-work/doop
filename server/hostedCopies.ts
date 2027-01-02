@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { Response } from 'express'
+import express, { type Response } from 'express'
 import * as storage from './storage.ts'
 
 /**
@@ -119,25 +119,40 @@ export function hostedCopies(options: CopyOptions) {
   return { get }
 }
 
-/** Answer a request for a copy: the image with the headers an /a/ asset gets, or why there is none. */
-export async function sendCopy(res: Response, loading: Promise<Copy | null>, cacheControl: string) {
+type CopyResponse = { status: number; headers?: Record<string, string>; body?: Buffer }
+
+/** Use the same extended parser as server/index.ts for renderer requests, including repeated
+ *  and nested options that the provider validators reject as non-string values. */
+export const parseCopyQuery = express().set('query parser', 'extended').get('query parser fn') as (
+  query: string,
+) => Record<string, unknown>
+
+/** The shared response for the public route and the in-process renderer. */
+export async function copyResponse(loading: Promise<Copy | null> | null, cacheControl: string): Promise<CopyResponse> {
   try {
     const copy = await loading
-    if (!copy) return res.status(404).end()
-    res.set('Content-Type', copy.mime)
-    res.set('Cache-Control', cacheControl)
-    res.set('X-Content-Type-Options', 'nosniff')
-    /* CSS mask-image fetches with CORS from a sandboxed frame's opaque origin */
-    res.set('Access-Control-Allow-Origin', '*')
+    if (!copy) return { status: 404 }
+    const headers: Record<string, string> = {
+      'Content-Type': copy.mime,
+      'Cache-Control': cacheControl,
+      'X-Content-Type-Options': 'nosniff',
+      /* CSS mask-image fetches with CORS from a sandboxed frame's opaque origin */
+      'Access-Control-Allow-Origin': '*',
+    }
     /* an SVG opened as a document can script: neuter it, as /a/ does */
     if (copy.mime === 'image/svg+xml')
-      res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'")
-    res.send(copy.body)
+      headers['Content-Security-Policy'] = "default-src 'none'; style-src 'unsafe-inline'"
+    return { status: 200, headers, body: copy.body }
   } catch (error) {
-    if (error instanceof CopiesBusyError) {
-      res.set('Retry-After', '2')
-      return res.status(503).end()
-    }
-    res.status(502).end()
+    if (error instanceof CopiesBusyError) return { status: 503, headers: { 'Retry-After': '2' } }
+    return { status: 502 }
   }
+}
+
+export async function sendCopy(res: Response, loading: Promise<Copy | null> | null, cacheControl: string) {
+  const { status, headers, body } = await copyResponse(loading, cacheControl)
+  for (const [name, value] of Object.entries(headers ?? {})) res.set(name, value)
+  res.status(status)
+  if (body) res.send(body)
+  else res.end()
 }

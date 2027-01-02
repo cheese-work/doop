@@ -1,6 +1,6 @@
 import type { Request, Response } from 'express'
 import { env } from './env.ts'
-import { hostedCopies, sendCopy } from './hostedCopies.ts'
+import { copyResponse, hostedCopies, parseCopyQuery, sendCopy } from './hostedCopies.ts'
 
 /**
  * Icons from search_icons, served from Doop: /icons/iconify/<prefix>/<name>.svg (the provider in the path, so another icon source
@@ -16,6 +16,7 @@ export const ICONIFY_ENDPOINT = 'https://api.iconify.design'
 const FETCH_TIMEOUT_MS = 10_000
 const MAX_ICON_BYTES = 256 * 1024
 const CACHE_LIMIT = 4000
+const CACHE_CONTROL = 'public, max-age=604800'
 /** Iconify fetches at once, and how many more may wait: a burst of new colours cannot pile up work. */
 const MAX_ACTIVE = 16
 const MAX_WAITING = 64
@@ -65,20 +66,25 @@ async function iconSvg(url: string): Promise<Buffer | null> {
   return (await icons.get(url))?.body ?? null
 }
 
-/** A Doop icon URL read in-process (exports that must not fetch their own origin); undefined when it is not one. */
-export function hostedIconSvg(src: URL): Promise<Buffer | null> | undefined {
-  if (src.origin !== new URL(env.BETTER_AUTH_URL).origin) return undefined
-  const match = /^\/icons\/iconify\/([^/]+)\/([^/]+)$/.exec(src.pathname)
+function loadIcon(prefix: string, file: string, query: Record<string, unknown>) {
+  const upstream = upstreamFor(prefix, file, query)
+  return upstream ? icons.get(upstream) : null
+}
+
+/** Answer an icon request for an origin the renderer has already verified as its own. */
+export function renderIcon(url: URL) {
+  const match = /^\/icons\/iconify\/([^/]+)\/([^/]+)\/?$/i.exec(url.pathname)
   if (!match) return undefined
-  const upstream = upstreamFor(match[1]!, match[2]!, Object.fromEntries(src.searchParams))
-  return upstream ? iconSvg(upstream) : Promise.resolve(null)
+  const [, prefix = '', file = ''] = match
+  return copyResponse(
+    loadIcon(decodeURIComponent(prefix), decodeURIComponent(file), parseCopyQuery(url.search.slice(1))),
+    CACHE_CONTROL,
+  )
 }
 
 export async function serveIcon(req: Request, res: Response) {
   const { prefix, file } = req.params as { prefix: string; file: string }
-  const upstream = upstreamFor(prefix, file, req.query)
-  if (!upstream) return res.status(404).end()
-  await sendCopy(res, icons.get(upstream), 'public, max-age=604800')
+  await sendCopy(res, loadIcon(prefix, file, req.query), CACHE_CONTROL)
 }
 
 /* the slash form and Iconify's colon form (`mdi:home.svg`); a query stays as written */

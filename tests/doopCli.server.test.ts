@@ -50,7 +50,8 @@ describe('the doop CLI', () => {
 
   beforeAll(async () => {
     await run('node', ['scripts/build-doop-cli.mjs'])
-    server = await startServer()
+    /* links given to people name a public host the CLI cannot fetch from (RC-448) */
+    server = await startServer({ TRUSTED_ORIGINS: 'https://doop.example' })
     owner = await new Client(server).signUp('doop-cli@test.dev', 'CLI Owner')
     secret = ((await (await owner.post('/api/agent-keys', { name: 'CLI' })).json()) as { secret: string }).secret
     home = mkdtempSync(join(tmpdir(), 'doop-cli-home-'))
@@ -192,6 +193,78 @@ describe('the doop CLI', () => {
     expect(config).toMatchObject({ name: 'From the shell', dir: 'designs', server: server.base })
     expect(readFileSync(join(work, '.doop/.gitignore'), 'utf8')).toContain('state.json')
     expect((await doop(['canvases'])).stdout).toContain('From the shell')
+  })
+
+  it('lists every frame in a large canvas with the installed CLI request format', async () => {
+    const canvasResponse = await owner.post('/api/canvases', { name: 'Large CLI canvas' })
+    expect(canvasResponse.ok).toBe(true)
+    const { id } = (await canvasResponse.json()) as { id: string }
+    const names = Array.from({ length: 225 }, (_, index) => `Small frame ${index + 1}`)
+    for (const name of names) {
+      const response = await owner.post(`/api/canvases/${id}/frames`, { name, html: '<p>Small frame</p>' })
+      expect(response.ok).toBe(true)
+    }
+
+    const bounded = await fetch(`${server.base}/mcp`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        Authorization: `Bearer ${secret}`,
+        'MCP-Protocol-Version': '2025-06-18',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'get_canvas', arguments: { canvas_id: id } },
+      }),
+    })
+    expect(bounded.ok).toBe(true)
+    const { result } = (await bounded.json()) as { result: { isError?: boolean; content: { text: string }[] } }
+    expect(result.isError).toBe(true)
+    expect(result.content[0]!.text).toContain('exceeds 64 KiB')
+
+    const listed = await doop(['frames', '--canvas', id, '--json'], work, { DOOP_API_KEY: secret })
+    expect(listed, listed.stderr).toMatchObject({ code: 0 })
+    const { data } = JSON.parse(listed.stdout) as { data: { frames: { name: string }[] } }
+    expect(data.frames.map(({ name }) => name).sort()).toEqual(names.sort())
+  }, 90_000)
+
+  it('keeps complete prototype reads working for the installed CLI', async () => {
+    const created = await owner.post('/api/canvases', { name: 'Large CLI prototype' })
+    expect(created.ok).toBe(true)
+    const { id } = (await created.json()) as { id: string }
+    const interactions = 400
+    const html = `<button data-doop-on="click" data-doop-action="back">${'描'.repeat(40)}</button>`.repeat(interactions)
+    const frame = await owner.post(`/api/canvases/${id}/frames`, { name: 'Large flow', html })
+    expect(frame.ok).toBe(true)
+
+    const args = { canvas_id: id, agent_name: 'CLI regression' }
+    const mcp = await fetch(`${server.base}/mcp`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        Authorization: `Bearer ${secret}`,
+        'MCP-Protocol-Version': '2025-06-18',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'get_prototype', arguments: args },
+      }),
+    })
+    expect(mcp.ok).toBe(true)
+    const { result } = (await mcp.json()) as { result: { isError?: boolean; content: { text: string }[] } }
+    expect(result.isError).toBe(true)
+    expect(result.content[0]?.text).toContain('offset=0')
+
+    const cli = await doop(['call', 'get_prototype', `canvas_id=${id}`, '--json'], work, { DOOP_API_KEY: secret })
+    expect(cli, cli.stderr).toMatchObject({ code: 0 })
+    const answer = JSON.parse(cli.stdout) as { data: { result: { interactions: unknown[] } } }
+    expect(answer.data.result.interactions).toHaveLength(interactions)
   })
 
   it('pushes a new file as a frame', async () => {
@@ -676,6 +749,11 @@ describe('the doop CLI', () => {
     }
   })
 
+  async function heroId(): Promise<string> {
+    const { frames } = await json<{ frames: { id: string; name: string }[] }>(['frames'])
+    return frames.find((frame) => frame.name === 'Hero')!.id
+  }
+
   it.skipIf(!findBrowserPath())(
     'writes a screenshot and an export to disk',
     async () => {
@@ -687,6 +765,14 @@ describe('the doop CLI', () => {
       const exported = await doop(['export', 'Hero', '--format', 'pdf', '-o', 'out'])
       expect(exported.stdout).toContain(join('out', 'hero.pdf'))
       expect(readFileSync(join(work, 'out/hero.pdf')).subarray(0, 4).toString()).toBe('%PDF')
+
+      const link = await doop(['call', 'export_frame', `frame_id=${await heroId()}`])
+      expect(link.stdout).toContain('https://doop.example/i/')
+      expect(link.stdout).not.toContain(`${server.base}/i/`)
+
+      const image = await doop(['export', 'Hero', '-o', 'out'])
+      expect(image.code, image.stderr).toBe(0)
+      expect(readFileSync(join(work, 'out/hero.png')).subarray(1, 4).toString()).toBe('PNG')
 
       expect((await doop(['inspect', 'designs/hero.html'])).code).toBe(0)
 

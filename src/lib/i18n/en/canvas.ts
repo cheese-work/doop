@@ -31,7 +31,6 @@ export const canvas = {
   autoSaved: '— Auto-saved',
   reconnecting: '— Reconnecting…',
   repoSynced: 'Synced {when}',
-  repoNeverSynced: 'Never synced',
   repoHeadChecked: 'head checked {when}',
   repoNoHead: 'head not read yet',
   repoUnavailable: 'GitHub unavailable ({status}). Doop retries within a minute.',
@@ -88,7 +87,9 @@ export const canvas = {
   appUpdated: 'doop was updated',
   reload: 'Reload',
 
-  /* canvas not found */
+  /* canvas open errors */
+  accessDeniedTitle: 'Canvas access denied',
+  accessDeniedBody: 'You don’t have permission to open this canvas. Ask the canvas owner to share it with you.',
   notFoundTitle: 'Canvas not found',
   notFoundBody: '“{id}” doesn’t match a canvas we know about. It may have been deleted, or the link may be wrong.',
   backToCanvases: 'Back to your canvases',
@@ -187,10 +188,20 @@ export const canvas = {
   optional: 'Optional',
 
   /* import: repository review */
-  repoTitle: 'Import the design system',
+  repoTitle: 'Import from GitHub',
   repoFramework: 'A {framework} app.',
+  repoConnected: '{repo} is connected.',
+  repoFound: { one: '{count} screen found.', other: '{count} screens found.' },
+  repoNothingYet: 'Nothing is on the canvas until you choose what to import.',
+  repoNative:
+    "This looks like a native app. Its Compose or SwiftUI screens aren't detected by this import. Compose screens come from the app's published Compose preview.",
+  repoCrossPlatform: "This is a React Native or Flutter app. Its mobile screens aren't detected by this import.",
+  repoGeminiPilot:
+    'Repository imports are unavailable while the Gemini cloud pilot is selected. Ask your operator to disable the pilot.',
+  repoNeedsAgent:
+    'No AI is connected yet. Connect a plan or your own agent to sketch screens or extract a design system.',
   repoLede:
-    "Doop distills the repo's design system into a style guide pinned to this canvas — every agent follows it from then on. Each component or page you pick becomes a card on the board: Doop sketches it from the source and lands it as a frame. Whole pages are optional.",
+    'Committed HTML pages import directly as frames. Other components and pages become sketch cards. You can also extract a style guide from the repository.',
   extractTitle: 'Extract the design system into a style guide',
   extractDescription:
     "Palette, type and spacing from the repo's theme — pinned to the canvas, followed by every agent.",
@@ -202,7 +213,8 @@ export const canvas = {
   hidePages: 'hide pages',
   showPages: { one: 'show {count} page (optional)', other: 'show {count} pages (optional)' },
   repoTruncated: 'The repository listing was cut short — very large repos show a subset.',
-  repoImporting: 'Doop is importing — the style guide and sketches fill in on the canvas…',
+  repoCompose: 'Choose Compose screens',
+  repoImporting: 'Importing from GitHub…',
   repoImport: 'Import {items}',
   repoPieceSystem: 'design system',
   repoPieceComponents: { one: '{count} component', other: '{count} components' },
@@ -212,7 +224,7 @@ export const canvas = {
   errRepoImportFailed: 'repository import failed',
   repoGuideConnectTitle: 'Who should build this?',
   repoGuideConnectLede:
-    'Rebuilding screens from source code needs an AI. Pick one, and this import carries on from here.',
+    'Sketching screens from source code and extracting a design system need an AI. Choose one to continue.',
   repoGuidePlanTitle: 'Connect a plan, and Doop builds it',
   repoGuidePlanDescription: 'Your ChatGPT subscription, an API key, or Claude in the desktop app. Then import again.',
   repoGuideAgentTitle: 'Use your own agent',
@@ -288,8 +300,21 @@ export const canvas = {
   private: 'private',
   connecting: 'Connecting…',
   connect: 'Connect',
-  allConnected: 'All installed repositories are connected.',
-  addRepos: 'Add repositories on GitHub',
+  allConnected: 'All repositories here are connected.',
+  connectAccount: 'Connect another organisation',
+  personalAccount: 'Personal account',
+  organisation: 'Organisation',
+  unnamedAccount: 'GitHub account',
+  accessAll: 'All repositories',
+  accessSelected: 'Selected repositories',
+  changeAccess: 'Change access on GitHub',
+  noRepos: 'No repositories from this account. Change access on GitHub to add some.',
+  filterRepos: 'Filter repositories',
+  disconnectGithub: 'Disconnect GitHub',
+  errDisconnectGithub: 'Could not disconnect GitHub. Try again.',
+  noMatch: 'No repository matches.',
+  missingRepo:
+    'Missing an organisation? Connect another one. Missing a repository? Change access on GitHub, then refresh the list.',
   refreshRepos: 'Refresh list',
   openingGithub: 'Opening GitHub…',
   connectGithub: 'Connect GitHub',

@@ -1,6 +1,6 @@
 import type { Request, Response } from 'express'
 import { env } from './env.ts'
-import { hostedCopies, sendCopy } from './hostedCopies.ts'
+import { copyResponse, hostedCopies, parseCopyQuery, sendCopy } from './hostedCopies.ts'
 
 /**
  * Stock photos from search_images, served from Doop: /photos/pexels/<id>.<jpeg|png> (the provider in the
@@ -13,6 +13,8 @@ import { hostedCopies, sendCopy } from './hostedCopies.ts'
 const PEXELS_IMAGES = 'https://images.pexels.com'
 /** a photo at the largest size a frame may ask for is a few MB */
 const MAX_PHOTO_BYTES = 12 * 1024 * 1024
+/* a Pexels photo id never changes its picture */
+const CACHE_CONTROL = 'public, max-age=31536000, immutable'
 
 const FILE = /^(\d{1,12})\.(jpeg|jpg|png)$/
 const DIMENSION = /^\d{1,4}$/
@@ -68,20 +70,21 @@ export function photoUrl(pexelsUrl: string): string {
   return `${env.BETTER_AUTH_URL}/photos/pexels/${match[1]}.${match[2]}${search}`
 }
 
-/** A Doop photo URL read in-process (exports that must not fetch their own origin); undefined when it is not one. */
-export function hostedPhoto(src: URL): Promise<Buffer | null> | undefined {
-  if (src.origin !== new URL(env.BETTER_AUTH_URL).origin) return undefined
-  const match = /^\/photos\/pexels\/([^/]+)$/.exec(src.pathname)
+function loadPhoto(file: string, query: Record<string, unknown>) {
+  const upstream = upstreamFor(file, query)
+  return upstream ? photos.get(upstream) : null
+}
+
+/** Answer a photo request for an origin the renderer has already verified as its own. */
+export function renderPhoto(url: URL) {
+  const match = /^\/photos\/pexels\/([^/]+)\/?$/i.exec(url.pathname)
   if (!match) return undefined
-  const upstream = upstreamFor(match[1]!, Object.fromEntries(src.searchParams))
-  return upstream ? photos.get(upstream).then((copy) => copy?.body ?? null) : Promise.resolve(null)
+  const [, file = ''] = match
+  return copyResponse(loadPhoto(decodeURIComponent(file), parseCopyQuery(url.search.slice(1))), CACHE_CONTROL)
 }
 
 export async function servePhoto(req: Request, res: Response) {
-  const upstream = upstreamFor((req.params as { file: string }).file, req.query)
-  if (!upstream) return res.status(404).end()
-  /* a Pexels photo id never changes its picture */
-  await sendCopy(res, photos.get(upstream), 'public, max-age=31536000, immutable')
+  await sendCopy(res, loadPhoto((req.params as { file: string }).file, req.query), CACHE_CONTROL)
 }
 
 const HOTLINK = /https:\/\/images\.pexels\.com\/photos\/\d+\/pexels-photo-\d+\.(?:jpeg|jpg|png)(?:\?[^"'\s)<>]*)?/g

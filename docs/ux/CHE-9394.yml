@@ -15,7 +15,7 @@ pages:
       - archive-page-picker: 'Restore to page… lists the open pages; it opens by itself when the origin page is gone (409 origin_missing)'
       - archive-toast: '"Archived N frames" with Undo, which restores each frame to its origin'
       - trash-row: 'one row per deleted frame: name, "Deleted by <name> · <date and time>", Restore'
-      - panel-state: 'PanelState copy for Archive and Trash: loading, empty with Archive selected, error with Try again, offline'
+      - panel-state: 'PanelState copy for Archive and Trash: loading, no block while empty, error with Try again, offline'
     remove: []
   - id: a-phone-390-archive-and-trash
     design: design/lifecycle-ui/approved/A-phone-390-all-five.html @ 572cc77

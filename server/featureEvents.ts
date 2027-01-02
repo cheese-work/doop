@@ -4,7 +4,7 @@ import { capture } from './analytics.ts'
 /** Where a feature was used from: the app, an MCP agent, the resident Doop
  *  Agent, or an automation step. Features agents can reach report from the
  *  server, so the count includes the work done on a person's behalf. */
-export type FeatureVia = 'ui' | 'mcp' | 'resident' | 'automation'
+export type FeatureVia = 'ui' | 'mcp' | 'resident' | 'automation' | 'api'
 
 /** One use of a product feature, on the person it belongs to: the one
  *  signed in, the one who connected the agent, or the one who asked the

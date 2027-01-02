@@ -1,6 +1,8 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { connect } from 'node:net'
-import { networkInterfaces } from 'node:os'
+import { networkInterfaces, tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { readRevision } from '../server/revision.ts'
 import { startServer, type Server } from './harness.ts'
@@ -18,6 +20,7 @@ describe('.multica/environments.toml', () => {
       : ''
     expect(toml).toMatch(/^\[environments\.preview\]$/m)
     expect(toml).toMatch(/^start = "sh scripts\/preview-env\.sh start"$/m)
+    expect(toml).toMatch(/^stop = "sh scripts\/preview-env\.sh stop"$/m)
     expect(toml).toMatch(/^url = "http:\/\/localhost:\$MULTICA_PORT"$/m)
     expect(toml).toMatch(/^ready = "http:\/\/127\.0\.0\.1:\$MULTICA_PORT\/healthz"$/m)
     expect(toml).toMatch(/^ttl = "8h"$/m)
@@ -57,6 +60,48 @@ describe('scripts/preview-env.sh', () => {
 
   it('keeps instance data out of git', () => {
     expect(read('.gitignore')).toMatch(/^\/\.preview\/$/m)
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('preview stop hook', () => {
+  it('removes only data for the reserved port and succeeds when repeated', () => {
+    const root = mkdtempSync(join(tmpdir(), 'doop-preview-stop-'))
+    try {
+      const script = join(root, 'scripts', 'preview-env.sh')
+      const instance = join(root, '.preview', 'env-41010')
+      const sibling = join(root, '.preview', 'env-41020')
+      mkdirSync(join(root, 'scripts'))
+      copyFileSync(new URL('../scripts/preview-env.sh', import.meta.url), script)
+      mkdirSync(join(instance, 'run', 'data'), { recursive: true })
+      mkdirSync(join(sibling, 'run', 'data'), { recursive: true })
+
+      const stop = () => spawnSync('sh', [script, 'stop'], { env: { MULTICA_PORT: '41010' } })
+      expect(stop().status).toBe(0)
+      expect(existsSync(instance)).toBe(false)
+      expect(existsSync(join(sibling, 'run', 'data'))).toBe(true)
+      expect(stop().status).toBe(0)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses to clean through a symlinked preview root', () => {
+    const root = mkdtempSync(join(tmpdir(), 'doop-preview-stop-'))
+    try {
+      const script = join(root, 'scripts', 'preview-env.sh')
+      const unrelated = join(root, 'unrelated')
+      const instance = join(unrelated, 'env-41010')
+      mkdirSync(join(root, 'scripts'))
+      copyFileSync(new URL('../scripts/preview-env.sh', import.meta.url), script)
+      mkdirSync(instance, { recursive: true })
+      symlinkSync(unrelated, join(root, '.preview'), 'dir')
+
+      const result = spawnSync('sh', [script, 'stop'], { env: { MULTICA_PORT: '41010' } })
+      expect(result.status).toBe(1)
+      expect(existsSync(instance)).toBe(true)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 

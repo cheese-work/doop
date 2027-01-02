@@ -4,6 +4,10 @@ import {
   EMPTY_KEEP_ALIVE,
   MOUNT_KEEP_ALIVE_MAX,
   getMountSnapshotUrl,
+  mountPictureOutdated,
+  mountPictureStale,
+  captureMountSnapshot,
+  setMountSnapshot,
   reduceKeepAlive,
   resetMountKeepAliveForTests,
   resumeMountFrame,
@@ -14,12 +18,15 @@ import {
   MOUNT_PROTOCOL,
   applyMountMessage,
   emptyMountState,
+  installMountBridge,
   parseMountMessage,
   registerMountWindow,
   requestMountSnapshot,
   resetMountBridgeForTests,
+  switchMountScreen,
 } from '../src/lib/neutralMountBridge'
 import { useStore } from '../src/lib/store'
+import { api } from '../src/lib/api'
 
 const f = (id: string, hidden: boolean, mount = true): KeepAliveFrame => ({ id, hidden, mount })
 
@@ -197,7 +204,7 @@ describe('snapshots and pause on hide', () => {
       height: 1,
     })
 
-  it('drops a snapshot when a build or a Refresh moves, each on its own', async () => {
+  it('keeps a stale snapshot when a build or a Refresh moves, each on its own', async () => {
     for (const [patch, label] of [
       [{ buildId: 'b2' }, 'new build'],
       [{ reloadNonce: 1 }, 'Refresh'],
@@ -212,8 +219,24 @@ describe('snapshots and pause on hide', () => {
       )
       await vi.waitFor(() => expect(getMountSnapshotUrl('m'), label).toBe('blob:snap'))
       useStore.getState().patchMountFrame('m', patch)
-      expect(getMountSnapshotUrl('m'), label).toBeNull()
+      expect(getMountSnapshotUrl('m'), label).toBe('blob:snap')
+      expect(mountPictureOutdated('m')).toBe(true)
+      expect(getMountSnapshotUrl('m', true)).toBeNull()
+      setMountSnapshot('m', 'fresh')
+      expect(getMountSnapshotUrl('m', true)).toBe('fresh')
     }
+  })
+
+  it('retries a previously failed stale retake after the next build', async () => {
+    vi.useFakeTimers()
+    useStore.getState().patchMountFrame('m', { ready: true })
+    setMountSnapshot('m', 'old', undefined, undefined, undefined, true)
+    captureMountSnapshot('m', 1)
+    await vi.advanceTimersByTimeAsync(16000)
+    expect(getMountSnapshotUrl('m')).toBe('old')
+    expect(mountPictureStale('m')).toBe(false)
+    useStore.getState().patchMountFrame('m', { buildId: 'next' })
+    expect(mountPictureStale('m')).toBe(true)
   })
 
   it('ignores a capture that answers after the build or Refresh moved on', async () => {
@@ -242,4 +265,132 @@ describe('snapshots and pause on hide', () => {
     await Promise.resolve()
     expect(getMountSnapshotUrl('m')).toBeNull()
   })
+})
+
+describe('RC-447 capture during a warm screen switch', () => {
+  beforeEach(() => resetMountBridgeForTests())
+
+  it('answers null and asks the page nothing until the new screen is drawn', async () => {
+    const post = vi.fn()
+    const win = { postMessage: post } as unknown as Window
+    useStore.setState({ mountFrames: { f1: emptyMountState('https://x.test') } })
+    installMountBridge()
+    registerMountWindow('f1', win)
+    const data = { protocol: MOUNT_PROTOCOL, type: 'mount:ready', capabilities: ['setScreen'] }
+    window.dispatchEvent(new MessageEvent('message', { data, source: win }))
+    switchMountScreen('f1', win, 'Speed', () => {})
+    post.mockClear()
+    /* a short timeout: a capture that was wrongly posted goes unanswered here */
+    await expect(requestMountSnapshot('f1', 1, 50)).resolves.toBeNull()
+    expect(post).not.toHaveBeenCalled()
+  })
+})
+
+describe('RC-715 what a late picture is uploaded as', () => {
+  const OLD = '/api/mounts/apps/demo/main/?screen=Old'
+  const NEW = '/api/mounts/apps/demo/main/?screen=New'
+  const marker = (url: string) => `<meta name="doop-extension-mount" content="${url}">`
+  let posted: Record<string, unknown>[] = []
+  let build = 'b1'
+  const win = { postMessage: (m: Record<string, unknown>) => void posted.push(m) } as unknown as Window
+  const upload = vi.spyOn(api, 'keepMountShot')
+
+  const show = (url: string, buildId: string) => {
+    build = buildId
+    useStore.setState({ canvas: { frames: [{ id: 's', html: marker(url), width: 411, height: 826 }] } as never })
+    useStore.getState().setMountFrame('s', { ...emptyMountState(url), ready: true })
+  }
+  const ask = () => {
+    posted = []
+    captureMountSnapshot('s')
+    return posted.find((x) => x.type === 'host:captureSnapshot')!
+  }
+  const answer = async (asked: Record<string, unknown>) => {
+    applyMountMessage('s', {
+      type: 'mount:snapshot',
+      reqId: asked.reqId as string,
+      png: btoa('P'),
+      width: 411,
+      height: 826,
+    })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+
+  beforeEach(() => {
+    resetMountBridgeForTests()
+    resetMountKeepAliveForTests()
+    URL.createObjectURL = vi.fn(() => 'blob:snap')
+    URL.revokeObjectURL = vi.fn()
+    upload.mockReset().mockResolvedValue({ ok: true })
+    vi.stubGlobal('window', { devicePixelRatio: 1 })
+    vi.stubGlobal('document', { querySelector: () => ({ dataset: { mountShotBuild: build } }) })
+    /* no PNG decoder outside a browser: a picture already at frame size is uploaded as it is */
+    vi.stubGlobal('createImageBitmap', async () => ({ width: 411, height: 826, close: () => {} }))
+    registerMountWindow('s', win)
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('uploads a picture of an unchanged page under its own screen and build', async () => {
+    show(OLD, 'b1')
+    await answer(ask())
+    expect(upload.mock.calls.map((c) => c.slice(0, 3))).toEqual([['s', OLD, 'b1']])
+  })
+
+  it('does not upload the old screen as the new one', async () => {
+    show(OLD, 'b3')
+    const asked = ask()
+    show(NEW, 'b4')
+    await answer(asked)
+    expect(upload).not.toHaveBeenCalled()
+  })
+
+  it('does not upload the old build as the new one', async () => {
+    show(OLD, 'b5')
+    const asked = ask()
+    build = 'b6'
+    useStore.getState().patchMountFrame('s', { buildId: 'b6' })
+    await answer(asked)
+    expect(upload).not.toHaveBeenCalled()
+  })
+
+  it('does not upload a page that the frame no longer names', async () => {
+    show(OLD, 'b7')
+    useStore.setState({ canvas: { frames: [{ id: 's', html: marker(NEW) }] } as never })
+    await answer(ask())
+    expect(upload).not.toHaveBeenCalled()
+  })
+
+  it('does not upload a picture whose page build nothing has read', async () => {
+    show(OLD, 'b8')
+    vi.stubGlobal('document', { querySelector: () => null })
+    await answer(ask())
+    expect(upload).not.toHaveBeenCalled()
+  })
+})
+
+it('drops an in-session picture when only the frame dimensions change', () => {
+  const previous = useStore.getState()
+  try {
+    const frame = {
+      id: 'sized',
+      canvasId: 'c',
+      name: 'Sized',
+      x: 0,
+      y: 0,
+      width: 390,
+      height: 844,
+      html: '',
+      createdAt: 0,
+      updatedAt: 0,
+      updatedBy: 'u',
+    }
+    useStore.setState({ canvas: { id: 'c', name: 'Canvas', frames: [frame], createdAt: 0, updatedAt: 0 } })
+    setMountSnapshot('sized', 'saved.png')
+    expect(getMountSnapshotUrl('sized')).toBe('saved.png')
+    useStore.setState({ canvas: { ...useStore.getState().canvas!, frames: [{ ...frame, width: 500 }] } })
+    expect(getMountSnapshotUrl('sized')).toBe('saved.png')
+    expect(mountPictureOutdated('sized')).toBe(true)
+  } finally {
+    useStore.setState(previous)
+  }
 })

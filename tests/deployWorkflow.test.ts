@@ -504,3 +504,13 @@ describe('compose overlay', () => {
     expect(overlay).toContain('pull_policy: never')
   })
 })
+
+describe('runtime image', () => {
+  it('runs the server under tini, so closed Chromium processes are reaped (RC-1342)', () => {
+    const runtime = readFileSync('Dockerfile', 'utf8')
+      .split(/^FROM /m)
+      .at(-1)
+    expect(runtime).toMatch(/apt-get install [^&]*\btini\b/)
+    expect(runtime).toContain('ENTRYPOINT ["/usr/bin/tini", "--", "docker-entrypoint.sh"]')
+  })
+})

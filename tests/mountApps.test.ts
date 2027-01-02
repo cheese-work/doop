@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
   MOUNT_META_NAME,
+  buildStatusPath,
   isSafeMountPath,
   mountAppUrl,
   mountMarkerHtml,
   mountUrlWithScreen,
+  parseBuildStatus,
   parseMountIndex,
+  publishedBuildOf,
 } from '../shared/mountApps.ts'
 
 describe('parseMountIndex', () => {
@@ -165,5 +168,40 @@ describe('mountMarkerHtml', () => {
   it('refuses a url that is not a safe mount path', () => {
     expect(() => mountMarkerHtml('https://evil.test/x')).toThrow(/mount/)
     expect(() => mountMarkerHtml('/api/mounts/x"><script>')).toThrow(/mount/)
+  })
+})
+
+describe('build state of a branch (RC-503)', () => {
+  const now = Date.parse('2026-12-25T10:00:00Z')
+
+  it('finds the status file where the builder writes it', () => {
+    expect(buildStatusPath('Tevo-Studio/SA004-vpn', 'feature/RC-1 Home')).toBe(
+      '/api/mounts/apps/_builds/status/tevo-studio-sa004-vpn/feature-rc-1-home/status.json',
+    )
+  })
+
+  it.each(['queued', 'building', 'ready', 'failed'] as const)('reads a %s status', (state) => {
+    const file = { state, sha: 'a'.repeat(40), updatedAt: '2026-12-25T09:00:00Z', staleAfter: '2026-12-25T11:00:00Z' }
+    expect(parseBuildStatus(file, now)).toMatchObject({ state, sha: 'a'.repeat(40) })
+  })
+
+  it('reads a build that stopped reporting as failed, and anything else as nothing', () => {
+    expect(parseBuildStatus({ state: 'building', staleAfter: '2026-12-25T09:59:00Z' }, now)).toMatchObject({
+      state: 'failed',
+      stopped: true,
+    })
+    expect(parseBuildStatus({ state: 'done' }, now)).toBeUndefined()
+    expect(parseBuildStatus('<html>', now)).toBeUndefined()
+  })
+
+  it("matches a branch's published build by the status file, else by the branch and repository name", () => {
+    const apps = parseMountIndex([
+      { app: 'sa004', branch: 'main' },
+      { app: 'ev010', branch: 'main' },
+    ])
+    expect(publishedBuildOf(apps, 'tevo-studio/sa004-vpn', 'main')?.app).toBe('sa004')
+    expect(publishedBuildOf(apps, 'tevo-studio/other', 'main')).toBeUndefined()
+    const status = { state: 'ready' as const, mount: { app: 'ev010', branch: 'main' } }
+    expect(publishedBuildOf(apps, 'tevo-studio/sa004-vpn', 'main', status)?.app).toBe('ev010')
   })
 })

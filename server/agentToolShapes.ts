@@ -1,3 +1,4 @@
+import { composeShape } from './composeAgent.ts'
 import { z } from 'zod'
 import { AGENT_IDEA_CATEGORIES, AGENT_ISSUE_CATEGORIES, MAX_AGENT_FEEDBACK_CHARS } from '../shared/agentFeedback.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
@@ -28,7 +29,18 @@ const messageToTheTeam = (description: string) => z.string().min(1).max(MAX_AGEN
 
 const toolInvolved = z.string().max(80).optional().describe('The Doop tool involved, if any (e.g. "edit_frame_html").')
 
+const nonScreenReason = z
+  .string()
+  .trim()
+  .min(1)
+  .max(160)
+  .optional()
+  .describe(
+    'On a canvas with a mounted app screen, add app screens in Kotlin. Supply this reason only for a non-screen frame. Explain the purpose briefly, e.g. Store artwork.',
+  )
+
 export const TOOL_SHAPES = {
+  compose_screen: composeShape,
   search_inspiration: {
     query: z
       .string()
@@ -38,6 +50,17 @@ export const TOOL_SHAPES = {
   get_canvas: {
     page_id: z.string().optional().describe("Only this page's frames (a page id from a previous get_canvas)"),
     approval_status: z.enum(['draft', 'ready_for_dev', 'needs_review']).optional(),
+    view: z
+      .enum(['full', 'pages', 'layout', 'design_system'])
+      .optional()
+      .describe('Read the full overview, page counts, frame layout, or the design system in pages.'),
+    query: z.string().trim().optional().describe('Case-insensitive frame name filter for view="layout"'),
+    offset: z
+      .number()
+      .int()
+      .nonnegative()
+      .optional()
+      .describe('For layout or design_system, the nextOffset from a previous result'),
   },
   update_canvas: {
     name: z.string().trim().min(1).max(MAX_CANVAS_NAME).describe('The new canvas name'),
@@ -168,7 +191,9 @@ export const TOOL_SHAPES = {
   create_canvas_page: {
     name: z.string().trim().min(1).max(MAX_PAGE_NAME).describe('The page name shown in the Pages panel'),
   },
-  get_prototype: {},
+  get_prototype: {
+    offset: z.number().int().nonnegative().optional().describe('Start at 0 and pass nextOffset to read the next batch'),
+  },
   set_prototype_start: {
     pageId: pageId("Page ID from get_canvas; defaults to the start frame's page"),
     frame_id: z.string().nullable().describe("The start frame, or null to clear the page's start"),
@@ -177,6 +202,7 @@ export const TOOL_SHAPES = {
     pageId: pageId(
       'Target page ID from get_canvas; defaults to the first open page (not the ledger, Finished or Archive)',
     ),
+    non_screen_reason: nonScreenReason,
     name: z.string().describe('Frame title, e.g. "Landing hero" or "Pricing card"'),
     html: z
       .string()
@@ -255,6 +281,7 @@ export const TOOL_SHAPES = {
     url: z.string().describe('The page URL — a bare domain like "acme.io" is loaded over https'),
   },
   import_webpage: {
+    non_screen_reason: nonScreenReason,
     url: z.string().describe('The page URL — a bare domain like "acme.io" is loaded over https'),
   },
   inspect_frame: {

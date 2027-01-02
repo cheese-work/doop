@@ -177,11 +177,28 @@ describe('framesToMount with mounts (RC-290)', () => {
     expect([...ids].filter((id) => nearest.has(id))).toEqual([])
   })
 
-  it('boots no picture for a mount far off the stage', () => {
-    const ids = framesToMount(phones(25), { x: -100_000, y: 0, zoom: 0.12 }, big, new Set(), {
-      mounts: all(25),
-      needPicture: all(25),
-    })
-    expect(ids.size).toBe(0)
+  it('fills picture slots outward from the cursor, visible first, and changes order after a pan', () => {
+    const frames = [
+      frame('left', 20, 0, 100, 100),
+      frame('right', 300, 0, 100, 100),
+      frame('far', 990, 0, 100, 100),
+      frame('edge', -110, 0, 100, 100),
+    ]
+    const ids = new Set(frames.map((f) => f.id))
+    const options = { mounts: ids, needPicture: ids, pivot: { x: 0, y: 50 } }
+    const view = { x: 0, y: 0, zoom: 1 }
+    expect([...framesToMount(frames, view, stage, new Set(), options)]).toEqual(['left', 'right'])
+    expect([...framesToMount(frames, { ...view, x: -930 }, stage, new Set(), options)]).toEqual(['far', 'right'])
+    expect([...framesToMount(frames, view, stage, new Set(), { ...options, pivot: { x: 399, y: 50 } })]).toEqual([
+      'right',
+      'left',
+    ])
   })
+})
+
+it('never boots a pictured mount merely because it is on screen, including deep zoom', () => {
+  const frames = [frame('picture', 0)]
+  const opts = { mounts: new Set(['picture']), pictures: new Set(['picture']), live: true }
+  expect(framesToMount(frames, { x: 0, y: 0, zoom: 2 }, stage, new Set(), opts).size).toBe(0)
+  expect(framesToMount(frames, { x: 0, y: 0, zoom: 2 }, stage, new Set(['picture']), opts).has('picture')).toBe(true)
 })

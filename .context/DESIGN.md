@@ -5,6 +5,10 @@ Design tokens live in `src/styles.css` as CSS custom properties, mapped into Tai
 icon library `lucide` (`components.json`). Generate new shadcn components with the shadcn CLI
 rather than hand-rolling primitives; it writes into `src/components/ui` per the aliases below.
 
+Keep mount actions inline on the frame or in canvas chrome. Inline branch choices and switch
+confirmation keep canvas gestures available while the top bar is open.
+`tests/mountBranchUiGuard.test.ts` checks both controls.
+
 ## Palette
 
 White system (Doop UI v2, canvas guideline `doop-ui-system`): neutral greys, no warm cream.

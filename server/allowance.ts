@@ -112,6 +112,15 @@ export async function getAllowance(userId: string): Promise<Allowance> {
   }
 }
 
+/** Why a repo import could not be built for this person right now, or nothing when the Doop Agent (a free task or
+ *  their own model) or their own agent over MCP could build it. */
+export async function importBlocker(userId: string): Promise<{ needsAgent?: true; geminiPilot?: true }> {
+  const { byoKind, byoModel, used, limit, connected } = await getAllowance(userId)
+  /* the import route answers 409 to pilot users, whatever else they have connected */
+  if (byoKind === 'gemini-cloud') return { geminiPilot: true }
+  return byoModel || used < limit || connected ? {} : { needsAgent: true }
+}
+
 /** Spend one resident task. ok:false = the free tier is used up and the user
  *  has no model account for the Doop Agent to run on. */
 export async function consumeResidentTask(userId: string): Promise<Allowance & { ok: boolean }> {

@@ -11,6 +11,7 @@ import { Client, startServer, type Server } from './harness.ts'
 
 const WASM = Buffer.from('wasm-bytes-'.repeat(2000))
 const WASM_BR = brotliCompressSync(WASM)
+const previewPath = '/apps/demo/main/snapshots/' + 'a'.repeat(64) + '.webp'
 
 let upstream: HttpServer
 let server: Server
@@ -32,6 +33,9 @@ function handle(req: IncomingMessage, res: ServerResponse) {
       bodyBytesSent = WASM_BR.length
       res.end(WASM_BR)
     }
+  } else if (url === previewPath) {
+    res.writeHead(200, { 'Content-Type': 'image/webp', 'Cache-Control': 'no-cache' })
+    res.end('preview')
   } else if (url === '/mount.js') {
     const js = 'console.log("mount")'
     res.writeHead(200, { 'Content-Type': 'application/javascript' })
@@ -120,6 +124,19 @@ describe('GET /api/mounts/*', () => {
     const unhashedJs = await client.get('/api/mounts/mount.js')
     expect(unhashedJs.status).toBe(200)
     expect(unhashedJs.headers.get('cache-control')).toBe('private')
+  })
+
+  it('caches a content-addressed preview only for the browser session that fetched it', async () => {
+    const client = await new Client(server).signUp('thumb@example.test', 'Thumbnails')
+    const path = '/api/mounts' + previewPath
+    expect((await fetch(server.base + path)).status).toBe(401)
+    const preview = await client.get(path)
+    expect(preview.status).toBe(200)
+    expect(preview.headers.get('vary')?.toLowerCase()).toContain('cookie')
+    expect(preview.headers.get('cache-control')).toBe('private, max-age=31536000, immutable')
+    const missing = await client.get(path.replace('a'.repeat(64), 'b'.repeat(64)))
+    expect(missing.status).toBe(404)
+    expect(missing.headers.get('cache-control')).not.toContain('immutable')
   })
 
   it('stays inside the mount path and allows only GET, HEAD and POST', async () => {

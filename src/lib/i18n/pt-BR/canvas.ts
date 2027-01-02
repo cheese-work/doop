@@ -30,7 +30,6 @@ export const canvas: Catalog['canvas'] = {
   autoSaved: '— Salvo automaticamente',
   reconnecting: '— Reconectando…',
   repoSynced: 'Sincronizado {when}',
-  repoNeverSynced: 'Nunca sincronizado',
   repoHeadChecked: 'topo verificado {when}',
   repoNoHead: 'topo ainda não lido',
   repoUnavailable: 'GitHub indisponível ({status}). O Doop tenta de novo em até um minuto.',
@@ -89,6 +88,8 @@ export const canvas: Catalog['canvas'] = {
   appUpdated: 'O doop foi atualizado',
   reload: 'Recarregar',
 
+  accessDeniedTitle: 'Acesso ao canvas negado',
+  accessDeniedBody: 'Você não tem permissão para abrir este canvas. Peça ao proprietário para compartilhá-lo com você.',
   notFoundTitle: 'Canvas não encontrado',
   notFoundBody:
     '“{id}” não corresponde a nenhum canvas que conhecemos. Ele pode ter sido excluído, ou o link pode estar errado.',
@@ -180,10 +181,21 @@ export const canvas: Catalog['canvas'] = {
   importing: 'Importando…',
   optional: 'Opcional',
 
-  repoTitle: 'Importar o design system',
+  repoTitle: 'Importar do GitHub',
   repoFramework: 'Um app {framework}.',
+  repoConnected: '{repo} está conectado.',
+  repoFound: { one: '{count} tela encontrada.', other: '{count} telas encontradas.' },
+  repoNothingYet: 'Nada aparece no canvas até você escolher o que importar.',
+  repoNative:
+    'Parece um app nativo. Telas em Compose ou SwiftUI não são detectadas por esta importação. Telas Compose vêm do preview Compose publicado pelo app.',
+  repoCrossPlatform:
+    'Este é um app React Native ou Flutter. As telas mobile dele não são detectadas por esta importação.',
+  repoGeminiPilot:
+    'Importações de repositório não estão disponíveis enquanto o piloto Gemini na nuvem está selecionado. Peça ao operador para desativar o piloto.',
+  repoNeedsAgent:
+    'Nenhuma IA está conectada. Conecte um plano ou seu próprio agente para esboçar telas ou extrair um sistema de design.',
   repoLede:
-    'O Doop destila o design system do repositório em um guia de estilo fixado neste canvas — todo agente o segue a partir daí. Cada componente ou página que você escolher vira um card no quadro: o Doop o esboça a partir do código-fonte e o entrega como frame. Páginas inteiras são opcionais.',
+    'As páginas HTML salvas no repositório entram como quadros no canvas. Outros componentes e páginas viram cartões de esboço. Você também pode extrair um guia de estilo do repositório.',
   extractTitle: 'Extrair o design system para um guia de estilo',
   extractDescription:
     'Paleta, tipografia e espaçamento do tema do repositório — fixados no canvas e seguidos por todo agente.',
@@ -195,7 +207,8 @@ export const canvas: Catalog['canvas'] = {
   hidePages: 'ocultar páginas',
   showPages: { one: 'mostrar {count} página (opcional)', other: 'mostrar {count} páginas (opcionais)' },
   repoTruncated: 'A listagem do repositório foi cortada — repositórios muito grandes mostram só uma parte.',
-  repoImporting: 'O Doop está importando — o guia de estilo e os esboços aparecem no canvas…',
+  repoCompose: 'Escolher telas Compose',
+  repoImporting: 'Importando do GitHub…',
   repoImport: 'Importar {items}',
   repoPieceSystem: 'design system',
   repoPieceComponents: { one: '{count} componente', other: '{count} componentes' },
@@ -205,7 +218,7 @@ export const canvas: Catalog['canvas'] = {
   errRepoImportFailed: 'a importação do repositório falhou',
   repoGuideConnectTitle: 'Quem deve construir isto?',
   repoGuideConnectLede:
-    'Reconstruir telas a partir do código precisa de uma IA. Escolha uma, e esta importação continua daqui.',
+    'Esboçar telas a partir do código e extrair um sistema de design exige uma IA. Escolha uma para continuar.',
   repoGuidePlanTitle: 'Conecte um plano, e o Doop constrói',
   repoGuidePlanDescription:
     'Sua assinatura do ChatGPT, uma chave de API ou o Claude no app desktop. Depois importe de novo.',
@@ -280,8 +293,21 @@ export const canvas: Catalog['canvas'] = {
   private: 'privado',
   connecting: 'Conectando…',
   connect: 'Conectar',
-  allConnected: 'Todos os repositórios instalados estão conectados.',
-  addRepos: 'Adicionar repositórios no GitHub',
+  allConnected: 'Todos os repositórios daqui estão conectados.',
+  connectAccount: 'Conectar outra organização',
+  personalAccount: 'Conta pessoal',
+  organisation: 'Organização',
+  unnamedAccount: 'Conta do GitHub',
+  accessAll: 'Todos os repositórios',
+  accessSelected: 'Repositórios selecionados',
+  changeAccess: 'Alterar acesso no GitHub',
+  noRepos: 'Nenhum repositório desta conta. Altere o acesso no GitHub para adicionar.',
+  filterRepos: 'Filtrar repositórios',
+  noMatch: 'Nenhum repositório corresponde.',
+  missingRepo:
+    'Falta uma organização? Conecte outra. Falta um repositório? Altere o acesso no GitHub e atualize a lista.',
+  disconnectGithub: 'Desconectar o GitHub',
+  errDisconnectGithub: 'Não foi possível desconectar o GitHub. Tente novamente.',
   refreshRepos: 'Atualizar lista',
   openingGithub: 'Abrindo o GitHub…',
   connectGithub: 'Conectar GitHub',

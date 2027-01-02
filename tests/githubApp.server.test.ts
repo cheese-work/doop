@@ -8,9 +8,9 @@ import {
   appEnabled,
   appJwt,
   installationForRepo,
+  installationToken,
   installUrl,
   issueInstallPass,
-  listReposAcross,
   oauthBounceUrl,
   redeemInstallPass,
   signFindState,
@@ -36,6 +36,10 @@ import { Client, startServer, type Server } from './harness.ts'
 
 const grant = (installationId: string, ...names: string[]): InstallationGrant => ({
   installationId,
+  account: '',
+  organization: false,
+  allRepos: false,
+  manageUrl: '',
   repos: names.map((fullName) => ({ fullName, private: true })),
 })
 
@@ -75,8 +79,8 @@ describe('install handoff signatures', () => {
   })
 
   it('keeps the oauth-bounce and find states distinct from install state and pass', () => {
-    const oauth = signOauthState('canvas1', '12345')
-    expect(verifyOauthState(oauth)).toEqual({ canvasId: 'canvas1', installationId: '12345' })
+    const oauth = signOauthState('canvas1', '12345', 'user1')
+    expect(verifyOauthState(oauth)).toEqual({ canvasId: 'canvas1', installationId: '12345', userId: 'user1' })
     const find = signFindState('canvas1', 'user1')
     expect(verifyFindState(find)).toEqual({ canvasId: 'canvas1', userId: 'user1' })
     /* the kinds must never be interchangeable */
@@ -119,6 +123,34 @@ function repoPage(names: string[]) {
   return { repositories: names.map((full_name) => ({ full_name, private: true })) }
 }
 
+describe('installation token permissions', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    unstubAllEnvs()
+  })
+
+  it('requests only read permissions even when the app can write', async () => {
+    const { privateKey } = generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+    })
+    stubEnv('GITHUB_APP_ID', '1')
+    stubEnv('GITHUB_APP_PRIVATE_KEY', privateKey)
+    const fetch = stubGithub({
+      '/app/installations/90001/access_tokens': (_url, init) => {
+        expect(init?.method).toBe('POST')
+        expect(new Headers(init?.headers).get('Content-Type')).toBe('application/json')
+        expect(JSON.parse(String(init?.body))).toEqual({ permissions: { contents: 'read', metadata: 'read' } })
+        return { token: 'ghs_read_only', expires_at: new Date(Date.now() + 3_600_000).toISOString() }
+      },
+    })
+    expect(await installationToken('90001')).toBe('ghs_read_only')
+    expect(await installationToken('90001')).toBe('ghs_read_only')
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('finding the installations a user already has', () => {
   afterEach(() => {
     vi.restoreAllMocks()
@@ -158,23 +190,61 @@ describe('finding the installations a user already has', () => {
     })
     const grants = await userAccess('code1')
     expect(grants).toEqual([grant('301', 'me/site', 'me/app'), grant('302', 'org/app', 'Me/Site')])
-    expect(listReposAcross(grants!).map((r) => r.fullName)).toEqual(['me/site', 'me/app', 'org/app'])
     expect(installationForRepo(grants!, 'org/app')).toBe('302')
     expect(installationForRepo(grants!, 'ME/APP')).toBe('301')
     expect(installationForRepo(grants!, 'org/secret')).toBeUndefined()
     expect(installationForRepo(grants!, 'someone/else')).toBeUndefined()
   })
 
-  it('narrows a fresh install to the one installation named, and refuses one the user cannot see', async () => {
+  it('names each account, its kind, its access and where to change it', async () => {
+    stubGithub({
+      '/login/oauth/access_token': () => ({ access_token: 'ghu_user' }),
+      '/user/installations': () => ({
+        installations: [
+          {
+            id: 301,
+            account: { login: 'me', type: 'User' },
+            repository_selection: 'all',
+            html_url: 'https://github.com/settings/installations/301',
+          },
+          {
+            id: 302,
+            account: { login: 'acme', type: 'Organization' },
+            repository_selection: 'selected',
+            html_url: 'https://github.com/organizations/acme/settings/installations/302',
+          },
+        ],
+      }),
+      '/user/installations/301/repositories': () => repoPage(['me/site']),
+      /* an organisation with nothing reachable is still listed */
+      '/user/installations/302/repositories': () => repoPage([]),
+    })
+    expect(await userAccess('code1')).toEqual([
+      {
+        ...grant('301', 'me/site'),
+        account: 'me',
+        allRepos: true,
+        manageUrl: 'https://github.com/settings/installations/301',
+      },
+      {
+        ...grant('302'),
+        account: 'acme',
+        organization: true,
+        manageUrl: 'https://github.com/organizations/acme/settings/installations/302',
+      },
+    ])
+  })
+
+  it('keeps every installation after a fresh install, the named one first', async () => {
     stubGithub({
       '/login/oauth/access_token': () => ({ access_token: 'ghu_user' }),
       '/user/installations': () => ({ installations: [{ id: 301 }, { id: 302 }] }),
       '/user/installations/301/repositories': () => repoPage(['me/site']),
       '/user/installations/302/repositories': () => repoPage(['org/app']),
     })
-    expect(await userAccess('code1', ['302'])).toEqual([grant('302', 'org/app')])
+    expect(await userAccess('code1', '302')).toEqual([grant('302', 'org/app'), grant('301', 'me/site')])
     /* a guessed installation id from another account grants nothing */
-    expect(await userAccess('code1', ['999'])).toEqual([])
+    expect(await userAccess('code1', '999')).toEqual([])
   })
 
   it('keeps the healthy installations when another one fails to list', async () => {
@@ -186,7 +256,7 @@ describe('finding the installations a user already has', () => {
     })
     expect(await userAccess('code1')).toEqual([grant('301', 'me/site')])
     /* the one installation a fresh install named is the one that failed */
-    expect(await userAccess('code1', ['302'])).toBeUndefined()
+    expect(await userAccess('code1', '302')).toBeUndefined()
   })
 
   it('reports an unidentified user, or no listing succeeding, as undefined', async () => {
@@ -385,7 +455,7 @@ describe('app REST when configured', () => {
     const repos = await (
       await owner.get(`/api/canvases/${canvasId}/github/app/repos?pass=${encodeURIComponent(pass)}`)
     ).json()
-    expect(repos).toEqual([{ fullName: 'me/site', private: true }])
+    expect(repos).toEqual([grant('555', 'me/site')])
     const denied = await owner.post(`/api/canvases/${canvasId}/github`, { repo: 'org/secret', pass })
     expect(denied.status).toBe(400)
     expect((await denied.json()).error).toMatch(/not part of the GitHub App installation/)

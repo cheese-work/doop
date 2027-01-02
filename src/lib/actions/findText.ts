@@ -44,6 +44,11 @@ function textNodes(doc: Document): Text[] {
 /* a locked layer, and everything inside it, takes no edits */
 const isLocked = (node: Text) => !!node.parentElement?.closest(`[${DOOP_ATTR.locked}]`)
 
+export function findPattern(query: string, matchCase = false, global = false): RegExp {
+  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(escaped, `${matchCase ? 'u' : 'iu'}${global ? 'g' : ''}`)
+}
+
 /** Every match of `query` in `text`, left to right, never overlapping, as
  *  offsets and lengths in `text` itself. Matched by a case-insensitive
  *  regular expression rather than by lower-casing both sides: lower-casing
@@ -51,8 +56,7 @@ const isLocked = (node: Text) => !!node.parentElement?.closest(`[${DOOP_ATTR.loc
  *  every offset after it. */
 function matchesIn(text: string, query: string, matchCase: boolean): { at: number; length: number }[] {
   if (!query) return []
-  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const pattern = new RegExp(escaped, matchCase ? 'gu' : 'giu')
+  const pattern = findPattern(query, matchCase, true)
   return [...text.matchAll(pattern)].map((m) => ({ at: m.index, length: m[0].length }))
 }
 

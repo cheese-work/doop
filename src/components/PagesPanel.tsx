@@ -1,7 +1,10 @@
+import { findBranchPage, frameMountSource, pageMount, pageMountLabel, samePageMount } from '../../shared/mountPages'
+import { insertMountedScreens } from '../lib/mountedScreens'
+import { AddMountPage, usePageMounts } from './AddMountPage'
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { nanoid } from 'nanoid'
-import { ARCHIVE_PAGE_ID, canvasPages, pageOrder } from '../../shared/pages'
-import type { CanvasPageInfo } from '../../shared/types'
+import { ARCHIVE_PAGE_ID, MAX_PAGE_NAME, canvasPages, pageFrames, pageOrder } from '../../shared/pages'
+import type { CanvasPageInfo, PageMount } from '../../shared/types'
 import { canEditOpenCanvas, useStore } from '../lib/store'
 import {
   changePageState,
@@ -14,7 +17,15 @@ import {
 import { copyPageLink } from '../lib/pageUrl'
 import { api, ApiError } from '../lib/api'
 import { Button } from './ui/button'
-import { ArchiveIcon, BookOpenIcon, ChevronDownIcon, ChevronRightIcon, PageIcon, PlusIcon } from './ui/icons'
+import {
+  ArchiveIcon,
+  BookOpenIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  PageIcon,
+  PlusIcon,
+  WorkflowIcon,
+} from './ui/icons'
 import { Input } from './ui/input'
 import { Pressable } from './ui/pressable'
 import { cn } from '../lib/utils'
@@ -31,7 +42,6 @@ import {
 } from '../lib/pagesSplit'
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from './ui/context-menu'
 import { PanelState } from './PanelState'
-import { Note } from './ui/note'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
 import { useT } from '@/lib/i18n'
 
@@ -39,7 +49,7 @@ import { useT } from '@/lib/i18n'
  *  its "Layers" row: the two must read as one family (a browser test checks
  *  their typography). */
 export const sectionHeading = 'text-caption font-normal text-ink-faint'
-const sectionBtn = 'size-5 rounded-tag text-ink-faint hover:bg-paper-deep hover:text-ink'
+export const sectionBtn = 'size-5 rounded-tag text-ink-faint hover:bg-paper-deep hover:text-ink'
 
 /** A page the work goes on in: not the ledger, not Finished, not the Archive. */
 const isOpenPage = (page: CanvasPageInfo) => !page.ledger && !page.finished && page.id !== ARCHIVE_PAGE_ID
@@ -58,12 +68,12 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
   /* disconnected: reading keeps working, every page write pauses */
   const connected = useStore((s) => s.connected)
   const [busy, setBusy] = useState(false)
+  const [adding, setAdding] = useState(false)
+  const addButton = useRef<HTMLButtonElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  const hasMounts = !!canvas && (canvas.pages?.some((page) => page.mount) || canvas.frames.some(frameMountSource))
+  const mounts = usePageMounts(canvasId, connected && !!canvas, hasMounts)
   const [finishedOpen, setFinishedOpen] = useState(false)
-  /* someone who opened a frame link came to review the frame, not to set the canvas up: the no-ledger notice folds
-     to one line until they open it. Decided once, when the panel opens: folding it when a row is picked later would
-     move the tree under the pointer, and the second click of a double-click would land on another row */
-  const [reviewing] = useState(() => new URLSearchParams(window.location.search).has('frame'))
-  const [ledgerOpen, setLedgerOpen] = useState<boolean | null>(null)
   const [failure, setFailure] = useState<StateFailure | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [name, setName] = useState('')
@@ -98,8 +108,6 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
   const canWrite = !readOnly && connected
   /* the Archive row shows how many frames it holds */
   const archivedCount = canvas.frames.filter((f) => f.pageId === ARCHIVE_PAGE_ID).length
-  /* the page "Mark … as ledger" offers: Baseline, else the first open page */
-  const ledgerCandidate = pages.find((page) => isOpenPage(page) && page.name === 'Baseline') ?? pages.find(isOpenPage)
   const movableIds = canvas.frames.filter((f) => selectedIds.includes(f.id) && !f.locked).map((f) => f.id)
   /* the picker is there to move the selection somewhere else, so it needs a second page; it stays in place,
      disabled, while nothing is picked */
@@ -308,16 +316,57 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
     return task
   }
 
+  const isMountCanvas = mounts.bound || hasMounts
+  const addBlank = () => {
+    const id = nanoid(10)
+    return save((current) => [...current, { id, name: `Page ${current.length + 1}` }], id)
+  }
+  function closeAdd(id?: string) {
+    setAdding(false)
+    requestAnimationFrame(() => {
+      const row = id && panel.current?.querySelector<HTMLButtonElement>(`[data-page-id="${CSS.escape(id)}"] button`)
+      if (row) row.focus()
+      else addButton.current?.focus()
+    })
+  }
+
+  async function addMount(mount: PageMount, name: string) {
+    const state = useStore.getState()
+    if (!state.canvas || state.canvas.id !== canvasId) return false
+    const existing = mount.kind === 'branch' ? findBranchPage(state.canvas, mount) : undefined
+    const id = existing?.id ?? nanoid(10)
+    if (existing) {
+      state.setActivePage(id)
+      closeAdd(id)
+      return true
+    }
+    if (!(await save((current) => [...current, { id, name: name.slice(0, MAX_PAGE_NAME), mount }], id))) return false
+    const now = useStore.getState()
+    if (now.canvas?.id === canvasId && now.activePageId === id && mount.kind === 'branch') {
+      const build = mounts.choices.find((choice) => samePageMount(choice.source, mount))?.build
+      if (build) {
+        const created = await insertMountedScreens(canvasId, build, build.screens, undefined, id)
+        if (created.length < Math.max(build.screens.length, 1))
+          now.pushNotice('Some screens could not be added. Use Insert Mounted Screen to add them.')
+      }
+    }
+    closeAdd(id)
+    return true
+  }
+
   const addPage = (
     <Button
       variant="bare"
       size="icon-sm"
       className={sectionBtn}
       aria-label={t('panels.pagesAdd')}
-      disabled={busy}
+      disabled={busy || !canWrite}
+      ref={addButton}
+      aria-expanded={isMountCanvas ? adding : undefined}
       onClick={() => {
-        const id = nanoid(10)
-        void save((current) => [...current, { id, name: `Page ${current.length + 1}` }], id)
+        if (!isMountCanvas) void addBlank()
+        else if (adding) closeAdd()
+        else setAdding(true)
       }}
     >
       <PlusIcon className="size-3.5" />
@@ -332,6 +381,9 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
   )
 
   const row = (page: CanvasPageInfo) => {
+    const source = pageMount(canvas, page)
+    const choice = source && mounts.choices.find((entry) => samePageMount(entry.source, source))
+    const status = choice && !choice.build ? 'No build' : undefined
     const finished = !!page.finished
     const draggable = isOpenPage(page)
     const notOpenable = page.id === ARCHIVE_PAGE_ID
@@ -341,7 +393,8 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
           <div
             data-page-id={page.id}
             className={cn(
-              'group relative flex h-[27px] items-center gap-1 rounded-row pr-2.5 text-label text-ink-soft hover:bg-sub',
+              isMountCanvas ? 'min-h-11' : 'h-[27px]',
+              'group relative flex items-center gap-1 rounded-row pr-2.5 text-label text-ink-soft hover:bg-sub',
               page.id === activePageId && 'bg-paper-deep text-ink hover:bg-paper-deep',
               drag?.id === page.id && 'opacity-40',
               finished && 'pl-3.5',
@@ -358,7 +411,13 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
                 page.id === activePageId && 'text-ink',
               )}
             >
-              {page.id === ARCHIVE_PAGE_ID ? <ArchiveIcon className="size-3.5" /> : <PageIcon className="size-3.5" />}
+              {page.id === ARCHIVE_PAGE_ID ? (
+                <ArchiveIcon className="size-3.5" />
+              ) : source?.kind === 'flow' ? (
+                <WorkflowIcon className="size-3.5" />
+              ) : (
+                <PageIcon className="size-3.5" />
+              )}
             </span>
             {renaming === page.id ? (
               <form
@@ -412,7 +471,17 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
                   startRename(page)
                 }}
               >
-                {page.name}
+                <span className="block truncate">{page.name}</span>
+                {isMountCanvas && !page.ledger && !notOpenable && (
+                  <span className="block truncate text-micro text-ink-faint" title={source && pageMountLabel(source)}>
+                    {[
+                      source ? pageMountLabel(source) : pageFrames(canvas, page.id).length ? 'Branch unknown' : '',
+                      status,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                )}
               </Pressable>
             )}
             {page.id === ARCHIVE_PAGE_ID && (
@@ -528,12 +597,6 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
     </>
   )
 
-  /* the one state above the list, most urgent first: a change that did not settle, then no ledger yet */
-  const stateStatus = failure
-    ? 'error'
-    : !readOnly && ledgerCandidate && !pages.some((p) => p.ledger)
-      ? 'empty'
-      : 'ready'
   const failureText = failure
     ? failure.outcome.kind === 'changed'
       ? t('panels.pagesChanged', { action: failure.action })
@@ -544,10 +607,10 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
           : t('panels.pagesLostUnknown', { action: failure.action })
     : undefined
   const reloads = failure?.outcome.kind === 'changed' || failure?.outcome.kind === 'unknown'
-  const ledgerShown = ledgerOpen ?? !reviewing
 
   return (
     <div
+      ref={panel}
       data-slot="pages-panel"
       className="relative flex flex-none flex-col border-b border-line-soft"
       style={
@@ -560,10 +623,10 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
         </span>
         {!readOnly && addPage}
       </div>
-      {(stateStatus === 'error' || !connected) && (
+      {(failure || !connected) && (
         <div className="px-3.5 pb-2">
           <PanelState
-            status={stateStatus === 'error' ? 'error' : 'ready'}
+            status={failure ? 'error' : 'ready'}
             offline={t('panels.pagesOffline')}
             error={failureText}
             onRetry={failure ? (reloads ? () => void reload() : () => failure.retry()) : undefined}
@@ -571,32 +634,23 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
           />
         </div>
       )}
-      {stateStatus === 'empty' && ledgerCandidate && (
-        <div className="px-2 pb-1">
-          <button
-            data-ledger-toggle
-            className="flex h-[27px] w-full items-center gap-1 rounded-[7px] px-2.5 text-left text-[12px] font-medium text-ink hover:bg-sub"
-            aria-expanded={ledgerShown}
-            onClick={() => setLedgerOpen(!ledgerShown)}
-          >
-            {ledgerShown ? <ChevronDownIcon className="size-3.5" /> : <ChevronRightIcon className="size-3.5" />}
-            <span className="min-w-0 flex-1 truncate">{t('panels.pagesNoLedger')}</span>
-          </button>
-          {ledgerShown && (
-            <div data-ledger-notice className="flex flex-col gap-1.5 px-2.5 pt-0.5 pb-1">
-              <Note size="sm">{t('panels.pagesNoLedgerHint')}</Note>
-              <Button
-                className="mt-1 self-start"
-                disabled={!connected}
-                onClick={() => void changeState('ledger', ledgerCandidate)}
-              >
-                {t('panels.pagesMarkLedger', { name: ledgerCandidate.name })}
-              </Button>
-            </div>
-          )}
-        </div>
-      )}
-      <div className={cn('min-h-0 overflow-y-auto px-2 pb-1', pagesPct === null && 'max-h-[30vh]')}>{list}</div>
+      <div className={cn('min-h-0 overflow-y-auto px-2 pb-1', pagesPct === null && 'max-h-[30vh]')}>
+        {adding ? (
+          <AddMountPage
+            mounts={mounts}
+            connected={connected}
+            onCancel={() => closeAdd()}
+            onBlank={async () => {
+              const ok = await addBlank()
+              if (ok) closeAdd(useStore.getState().activePageId ?? undefined)
+              return ok
+            }}
+            onCreate={addMount}
+          />
+        ) : (
+          list
+        )}
+      </div>
       {showMovePicker && (
         /* always in its place, disabled until something is picked: appearing on a pick moved the frame tree under the
            pointer, so the second click of a double-click landed on another row.

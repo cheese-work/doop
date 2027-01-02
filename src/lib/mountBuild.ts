@@ -6,6 +6,11 @@
 
 const APP_MOUNT_PATH = /^\/api\/mounts\/apps\/([^/]+)\/([^/]+)(?:\/|$)/
 
+/** The app of a hosted app mount URL, or null for any other mount. */
+export function mountAppSlug(mountUrl: string): string | null {
+  return APP_MOUNT_PATH.exec(new URL(mountUrl, 'http://doop.invalid').pathname)?.[1] ?? null
+}
+
 /** The `meta.json` of a hosted app mount URL, or null for any other mount. */
 export function mountMetaUrl(mountUrl: string): string | null {
   try {
@@ -53,16 +58,17 @@ export async function fetchBuildId(
 
 /**
  * What the preview url itself answers (CHE-13350): `serves` for a 2xx page, `missing` for a 404/410 of any content type
- * or a 2xx that is a JSON or plain-text error body, `unknown` for anything else (5xx, offline, a timeout) so the
+ * or a 2xx that is a JSON or plain-text error body, `auth` for a 401/403 (the viewer must sign in, RC-445), `unknown` for anything else (5xx, offline, a timeout) so the
  * caller keeps whatever it is showing.
  */
 export async function probePreview(
   previewUrl: string,
   fetchImpl: typeof fetch = fetch,
   signal?: AbortSignal,
-): Promise<'serves' | 'missing' | 'unknown'> {
+): Promise<'serves' | 'missing' | 'auth' | 'unknown'> {
   try {
     const res = await fetchImpl(previewUrl, { cache: 'no-store', signal })
+    if (res.status === 401 || res.status === 403) return 'auth'
     if (res.status === 404 || res.status === 410) return 'missing'
     if (!res.ok) return 'unknown'
     const type = res.headers.get('content-type')?.toLowerCase() ?? ''

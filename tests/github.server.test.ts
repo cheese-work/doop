@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { detectFramework, detectScreens, githubFrameMarker, matchSelection, wrapRepoHtml } from '../server/github.ts'
+import {
+  appFramework,
+  detectFramework,
+  detectNative,
+  detectScreens,
+  githubFrameMarker,
+  matchSelection,
+  wrapRepoHtml,
+} from '../server/github.ts'
 
 /**
  * The GitHub import source's pure core: screen enumeration from framework
@@ -17,6 +25,26 @@ describe('framework detection', () => {
     expect(detectFramework({ dependencies: { astro: '4' } })).toBe('astro')
     expect(detectFramework({ dependencies: { express: '4' } })).toBeNull()
     expect(detectFramework(null)).toBeNull()
+  })
+})
+
+describe('native app detection', () => {
+  it('names an Android or Xcode project that has no web framework', () => {
+    expect(detectNative(['app/src/main/AndroidManifest.xml', 'design/mock.html'], null)).toBe(true)
+    expect(detectNative(['ios/App.xcodeproj/project.pbxproj'], null)).toBe(true)
+    expect(detectNative(['android/app/src/main/AndroidManifest.xml'], 'next')).toBe(false)
+    expect(detectNative(['node_modules/x/android/AndroidManifest.xml', 'index.html'], null)).toBe(false)
+  })
+})
+
+describe('cross-platform app detection', () => {
+  const android = 'android/app/src/main/AndroidManifest.xml'
+
+  it('names React Native and Flutter instead of web React or a Kotlin app', () => {
+    const rn = { dependencies: { 'react-native': '0.76', react: '18' } }
+    expect(appFramework([android], rn)).toBe('react-native')
+    expect(appFramework(['pubspec.yaml', android], null)).toBe('flutter')
+    expect(appFramework([android], null)).toBeNull()
   })
 })
 
@@ -237,6 +265,8 @@ describe('github connect by link', () => {
   let linked: Server
   let owner: Client
   let canvasId: string
+  let homeHtml = '<h1>Committed home V1</h1>'
+  const bulkPages = Array.from({ length: 32 }, (_, i) => `design/screen-${i}.html`)
 
   beforeAll(async () => {
     fake = createServer((req, res) => {
@@ -247,6 +277,24 @@ describe('github connect by link', () => {
       }
       if (path === '/repos/acme/app') return ok({ default_branch: 'main' })
       if (path === '/repos/acme/app/branches/feature%2Flogin') return ok({ name: 'feature/login' })
+      if (path === '/repos/acme/app/git/trees/main')
+        return ok({
+          tree: ['app/src/main/AndroidManifest.xml', 'design/home.html', 'design/missing.html', ...bulkPages].map(
+            (path) => ({
+              path,
+              type: 'blob',
+            }),
+          ),
+          truncated: false,
+        })
+      if (
+        path === '/repos/acme/app/contents/design/home.html' ||
+        path.startsWith('/repos/acme/app/contents/design/screen-')
+      ) {
+        res.writeHead(200, { 'Content-Type': 'text/html' })
+        res.end(homeHtml)
+        return
+      }
       res.writeHead(404).end()
     })
     await new Promise<void>((resolve) => fake.listen(0, '127.0.0.1', resolve))
@@ -283,6 +331,79 @@ describe('github connect by link', () => {
     const res = await connect('https://github.com/acme/app/tree/feature/login/src/app')
     expect(await res.json()).toMatchObject({ repo: 'acme/app', branch: 'feature/login' })
   })
+
+  it('imports both versions of committed HTML without AI and reuses unchanged retries', async () => {
+    const { id } = await (await connect('acme/app')).json()
+    const url = `/api/canvases/${canvasId}/github/${id}`
+    const manifest = await (await owner.post(`${url}/analyze`, {})).json()
+    expect(manifest.needsAgent).toBe(true)
+
+    const html = manifest.screens.find((screen: { sourcePath: string }) => screen.sourcePath === 'design/home.html')
+    const missing = manifest.screens.find(
+      (screen: { sourcePath: string }) => screen.sourcePath === 'design/missing.html',
+    )
+    const batch = manifest.screens.filter((screen: { sourcePath: string }) => bulkPages.includes(screen.sourcePath))
+    const imported = await owner.post(`${url}/import`, { screens: [html, ...batch, missing], design_system: true })
+    expect(imported.status).toBe(200)
+    const result = await imported.json()
+    expect(result).toMatchObject({
+      cards: [],
+      failures: [{ route: missing.route, error: expect.stringContaining('404') }],
+      needsAgent: true,
+    })
+    expect(result.runner).toBeUndefined()
+    expect(new Set(result.frames).size).toBe(33)
+    const canvas = await (await owner.get(`/api/canvases/${canvasId}`)).json()
+    expect(canvas.frames.find((frame: { id: string }) => frame.id === result.frames[0])?.html).toContain(
+      '<h1>Committed home V1</h1>',
+    )
+
+    const retry = () => owner.post(`${url}/import`, { screens: [html], design_system: false })
+    for (const res of await Promise.all([retry(), retry()])) {
+      expect(res.status).toBe(200)
+      expect(await res.json()).toMatchObject({ frames: [result.frames[0]], cards: [], failures: [] })
+    }
+    const designSystem = await owner.post(`${url}/import`, { screens: [], design_system: true })
+    expect(designSystem.status).toBe(403)
+    expect(await designSystem.json()).toMatchObject({ error: 'resident_limit', used: 0 })
+
+    homeHtml = '<h1>Committed home V2</h1>'
+    const changed = await retry()
+    expect(changed.status).toBe(200)
+    const updated = await changed.json()
+    expect(updated).toMatchObject({ frames: [expect.any(String)], cards: [], failures: [] })
+    const refreshed = await (await owner.get(`/api/canvases/${canvasId}`)).json()
+    expect(refreshed.frames.find((frame: { id: string }) => frame.id === updated.frames[0])?.html).toContain(homeHtml)
+    expect(refreshed.frames.find((frame: { id: string }) => frame.id === result.frames[0])?.html).toContain(
+      '<h1>Committed home V1</h1>',
+    )
+  })
+
+  it('analysis says the repo is a native app, and whether anything can build an import', async () => {
+    const id = (await (await connect('acme/app')).json()).id as string
+    const analyze = async () => (await owner.post(`/api/canvases/${canvasId}/github/${id}/analyze`)).json()
+    expect(await analyze()).toMatchObject({ native: true, needsAgent: true })
+
+    await linked.stop({ keepData: true })
+    linked = await startServer(
+      { GITHUB_API_URL: `http://127.0.0.1:${(fake.address() as AddressInfo).port}`, RESIDENT_TASK_LIMIT: '1' },
+      linked.dataDir,
+    )
+    expect((await analyze()).needsAgent).toBeUndefined()
+
+    /* the pilot's import route always answers 409, so analysis says so first */
+    const { id: userId } = await (await owner.get('/api/me')).json()
+    const pilot = { [userId]: { url: 'http://127.0.0.1:1', token: 'x'.repeat(32) } }
+    await linked.stop({ keepData: true })
+    linked = await startServer(
+      {
+        GITHUB_API_URL: `http://127.0.0.1:${(fake.address() as AddressInfo).port}`,
+        DOOP_GEMINI_CLOUD_WORKERS: JSON.stringify(pilot),
+      },
+      linked.dataDir,
+    )
+    expect(await analyze()).toMatchObject({ geminiPilot: true })
+  }, 70_000)
 
   it('refuses a link to a branch the repo does not have', async () => {
     const res = await connect('https://github.com/acme/app/tree/nope')

@@ -99,7 +99,7 @@ it('hands focus from the frame menu to a persistent export dialog and dismisses 
   expect(document.body.style.pointerEvents).not.toBe('none')
 })
 
-it('offers the whole selection as one PDF', async () => {
+it('opens the checklist of the whole selection, format first', async () => {
   useStore.setState({
     canvas: {
       id: 'canvas',
@@ -111,8 +111,9 @@ it('offers the whole selection as one PDF', async () => {
     selectedIds: [frame.id, 'other'],
   })
   const dialog = await openExportDialog()
-  expect(dialog.textContent).toContain('Download PDF of 2 frames')
-  expect(dialog.textContent).toContain('One vector page per frame')
+  expect(dialog.textContent).toContain('Export as PNG')
+  expect(dialog.textContent).toContain('Download ZIP (2 PNG files)')
+  useStore.setState({ selectedIds: [] })
 })
 
 it('downloads the frame as an HTML file from the export dialog', async () => {

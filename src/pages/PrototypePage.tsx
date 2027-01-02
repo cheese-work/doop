@@ -18,7 +18,7 @@ import { useT } from '@/lib/i18n'
  */
 export function PrototypePage({ canvasId }: { canvasId: string }) {
   const canvas = useStore((s) => s.canvas)
-  const notFound = useStore((s) => s.canvasNotFound)
+  const canvasOpenError = useStore((s) => s.canvasOpenError)
   /* read once: later navigations rewrite ?frame= as the flow moves on */
   const [query] = useState(() => new URLSearchParams(location.search))
   const t = useT()
@@ -28,21 +28,23 @@ export function PrototypePage({ canvasId }: { canvasId: string }) {
     return () => {
       disconnect()
       useStore.getState().setCanvas(null)
-      useStore.getState().setCanvasNotFound(false)
+      useStore.getState().setCanvasOpenError(null)
     }
   }, [canvasId])
 
-  if (notFound)
+  if (canvasOpenError) {
+    const denied = canvasOpenError === 'access-denied'
     return (
       <AuthScreen>
-        <AuthCard title={t('panels.protoNotFound')} align="center">
-          <AuthCardText>{t('panels.protoNotFoundText')}</AuthCardText>
+        <AuthCard title={t(denied ? 'canvas.accessDeniedTitle' : 'panels.protoNotFound')} align="center">
+          <AuthCardText>{t(denied ? 'canvas.accessDeniedBody' : 'panels.protoNotFoundText')}</AuthCardText>
           <Button className="self-center" onClick={() => navigate('/')}>
             {t('panels.protoBackToCanvases')}
           </Button>
         </AuthCard>
       </AuthScreen>
     )
+  }
   if (canvas?.id !== canvasId) return <div className="fixed inset-0 bg-code" aria-busy />
 
   const requested = query.get('frame')
@@ -59,5 +61,5 @@ export function PrototypePage({ canvasId }: { canvasId: string }) {
         </AuthCard>
       </AuthScreen>
     )
-  return <PrototypePlayer startFrameId={start.id} syncUrl />
+  return <PrototypePlayer startFrameId={start.id} syncUrl screenFlow={query.get('flow') === '1'} />
 }
