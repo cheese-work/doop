@@ -91,6 +91,16 @@ describe.skipIf(!findBrowserPath())('mounted branch navigation', () => {
       html: mountMarkerHtml('/api/mounts/apps/sa004/old/?screen=Home'),
       pageId: 'old',
     }
+    if (status === 'merged') {
+      page.on('request', (request) => {
+        if (new URL(request.url()).pathname !== '/api/frames/old-home/mount-picture') return
+        const png = Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEUlEQVQImWNwCU1zCU1jgFAAG2oD/ST9ke8AAAAASUVORK5CYII=',
+          'base64',
+        )
+        void request.respond({ status: 200, contentType: 'image/png', body: png })
+      })
+    }
     await prepareCanvasPage(page, {
       '/api/canvases/c/github/branch-history': { pages: { old: status } },
     })
@@ -102,7 +112,10 @@ describe.skipIf(!findBrowserPath())('mounted branch navigation', () => {
       { timeout: 5000 },
       label,
     )
-    await page.waitForFunction(() => document.body.innerText.includes('No stored preview available'), { timeout: 5000 })
+    expect(await page.$eval('.stage', (stage) => stage.textContent)).toContain('Earlier preview · branch unknown')
+    const preview = status === 'merged' ? 'Last stored preview' : 'No stored preview available'
+    await page.waitForFunction((label) => document.body.innerText.includes(label), { timeout: 8000 }, preview)
+    if (status === 'merged') expect(await page.$('img[data-testid=mount-snapshot]')).not.toBeNull()
     expect(await page.evaluate(() => window.canvasPageHarness.frames())).toContainEqual({
       id: 'old-home',
       x: 30,

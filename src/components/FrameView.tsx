@@ -149,6 +149,11 @@ import { composeFrame, frameSource, useComposedFrame } from '@/lib/frameCompose'
 import { canvasFonts } from '../lib/customFonts'
 import { t as translate, useT } from '../lib/i18n'
 
+function isLinkedPreview(frameId: string): boolean {
+  const link = new URLSearchParams(location.search)
+  return link.get('frame') === frameId && !link.has('comment')
+}
+
 /** ?comment=<rootId> — the link in a comment email. The thread opens once
  *  Stage has selected the linked frame (deselection closes popovers, and on
  *  first paint no frame is selected yet). Frames that do not hold the
@@ -624,6 +629,7 @@ export const FrameView = memo(function FrameView({
   if (!hidden && lastVisibleMount !== (mounted || focused)) setLastVisibleMount(mounted || focused)
   const keepMount = mounted || focused || (hidden && lastVisibleMount)
   /* eight Wasm mounts must not all boot at once: a frame renders its iframe when it has a boot slot */
+  const linkedPreview = !!mountUrl && selected && isLinkedPreview(frame.id)
   const history = useBranchHistory()
   const historical = useStore((s) => (s.canvas ? history[framePageId(s.canvas, frame)] : undefined))
   const mountSlot = useMountBootSlot(frame, !!mountUrl && keepMount && !historical, selected, hidden)
@@ -3246,13 +3252,18 @@ export const FrameView = memo(function FrameView({
                       )}
                     </>
                   ))}
-                {historical && (
+                {(historical || linkedPreview) && (
                   <div
                     className="pointer-events-none absolute inset-x-0 bottom-0 z-[6] bg-surface p-2 text-label text-ink"
                     role="status"
                   >
-                    {historicalBranchLabel[historical]} ·{' '}
-                    {snapshotUrl ? 'Last stored preview' : 'No stored preview available'}
+                    {linkedPreview && <div>Earlier preview · branch unknown</div>}
+                    {historical && (
+                      <div>
+                        {historicalBranchLabel[historical]} ·{' '}
+                        {snapshotUrl ? 'Last stored preview' : 'No stored preview available'}
+                      </div>
+                    )}
                   </div>
                 )}
                 <PixelGrid layoutZoom={layoutZoom} />
