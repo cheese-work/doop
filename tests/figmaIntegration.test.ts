@@ -200,6 +200,28 @@ describe('Figma connection and frame browser', () => {
     expect(await result.json()).toMatchObject({ figma: { connected: true, refused: true } })
   })
 
+  it('rejects MCP import for a caller with view-only access', async () => {
+    const fetchMock = provider()
+    const sharedCanvas = store.createCanvas('View-only Figma fixture', collaborator)
+    sharedCanvas.linkAccess = 'view'
+    await connect()
+    fetchMock.mockClear()
+    const client = new Client({ name: 'figma-viewer-test', version: '1.0.0' })
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await buildMcpServer('Figma viewer', owner).connect(b)
+    await client.connect(a)
+    try {
+      const target = { canvas_id: sharedCanvas.id, agent_name: 'Fixture agent' }
+      expect((await client.callTool({ name: 'get_canvas', arguments: target })).isError).toBeFalsy()
+      const result = await client.callTool({ name: 'import_figma', arguments: { ...target, url: link } })
+      expect(result.isError).toBe(true)
+      expect(result.content).toEqual([expect.objectContaining({ text: expect.stringContaining('accessible') })])
+      expect(fetchMock).not.toHaveBeenCalled()
+    } finally {
+      await client.close()
+    }
+  })
+
   it('imports editable HTML over MCP and skips a retry from the browser', async () => {
     provider()
     await connect()
@@ -336,6 +358,11 @@ describe('Figma connection and frame browser', () => {
       { name: 'Strikethrough', properties: { style: { textDecoration: 'STRIKETHROUGH' } } },
       { name: 'Text case', properties: { style: { textCase: 'UPPER' } } },
       { name: 'Vertical alignment', properties: { style: { textAlignVertical: 'BOTTOM' } } },
+      { name: 'Ordered list', properties: { lineTypes: ['ORDERED'] } },
+      { name: 'Bullet list', properties: { lineTypes: ['UNORDERED'] } },
+      { name: 'Paragraph spacing', properties: { style: { paragraphSpacing: 12 } } },
+      { name: 'Paragraph indent', properties: { style: { paragraphIndent: 8 } } },
+      { name: 'Line limit', properties: { style: { textTruncation: 'ENDING', maxLines: 2 } } },
       {
         name: 'Mixed styles',
         properties: { characterStyleOverrides: [0, 1], styleOverrideTable: { 1: { fontWeight: 700 } } },
@@ -358,6 +385,7 @@ describe('Figma connection and frame browser', () => {
       {
         name: 'Default styles',
         properties: {
+          lineTypes: ['NONE'],
           style: { textCase: 'ORIGINAL', textDecoration: 'NONE', textAlignVertical: 'TOP' },
           characterStyleOverrides: [0, 0],
           relativeTransform: [

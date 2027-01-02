@@ -127,15 +127,20 @@ export function FigmaBar({
   const [failure, setFailure] = useState<ImportStatus | null>(null)
   const endpoint = `/api/canvases/${canvasId}/figma`
   const failed = job?.frames.filter((frame) => frame.state === 'failed') ?? []
+  const skipped = job?.frames.filter((frame) => frame.state === 'existing').length ?? 0
   const progress =
     job?.total == null ? 'Preparing Figma import…' : `${job.frames.length - failed.length} of ${job.total} imported`
+  let receipt = `${progress}${failed.length ? `, ${failed.length} failed` : ''}`
+  if (job?.state === 'done' && job.total === 0) receipt = 'No importable frames found. Skipped 0.'
+  else if (job?.state === 'done' && job.total === skipped)
+    receipt = `All frames are already imported. Skipped ${skipped}.`
   const status =
     failure ??
     (job && {
       title: job.recovery ? (job.recovery === 'reconnect' ? 'Reconnect Figma' : 'Access denied') : undefined,
       message: job.retryAt
         ? `${progress}. Resuming at ${new Date(job.retryAt).toLocaleTimeString()}.`
-        : (job.error ?? `${progress}${failed.length ? `, ${failed.length} failed` : ''}`),
+        : (job.error ?? receipt),
     })
   useEffect(() => {
     let active = true

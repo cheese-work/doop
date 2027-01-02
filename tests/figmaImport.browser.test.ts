@@ -20,6 +20,47 @@ describe.skipIf(!findBrowserPath())('Figma toolbar', { timeout: 30_000 }, () => 
     expect(new URL(page.url()).searchParams.has('import')).toBe(false)
   })
 
+  it.each([0, 26])('reports an empty Figma frame list with %i skipped', async (skipped) => {
+    const page = await pages.open()
+    const job = {
+      id: 'empty-import',
+      state: 'done',
+      total: skipped,
+      frames: Array.from({ length: skipped }, (_, i) => ({
+        figmaId: `1:${i}`,
+        name: `Existing frame ${i}`,
+        state: 'existing',
+      })),
+      retryAt: null,
+      error: null,
+      recovery: null,
+    }
+    let submitted = false
+    page.on('request', (request) => {
+      const path = new URL(request.url()).pathname
+      if (path === '/api/canvases/c/figma' && request.method() === 'POST') submitted = true
+      else if (path !== '/api/canvases/c/figma/jobs') return
+      void request.respond({
+        contentType: 'application/json',
+        body: JSON.stringify(submitted ? job : null),
+      })
+    })
+    await prepareCanvasPage(page)
+    await showCanvasPage(
+      page,
+      [canvasFrame({ id: 'fixture', name: 'Fixture', x: 0, y: 0, width: 320, height: 480 })],
+      '?import=figma',
+    )
+    const panel = '[data-figma-import]'
+    await page.locator(`${panel} input`).fill('https://www.figma.com/design/NeutralFixture/Demo')
+    await page.locator(`${panel} button[type="submit"]`).click()
+    await page.waitForFunction(
+      (message) => document.querySelector('[data-figma-job] [role="status"]')?.textContent === message,
+      { timeout: 3000 },
+      skipped ? 'All frames are already imported. Skipped 26.' : 'No importable frames found. Skipped 0.',
+    )
+  })
+
   it.each([
     { width: 390, recovery: 'offline', title: 'Offline' },
     { width: 1440, recovery: 'reconnect', title: 'Reconnect Figma' },
