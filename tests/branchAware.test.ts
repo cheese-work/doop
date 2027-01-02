@@ -380,10 +380,12 @@ describe('cd-deploy.yml passes the trusted branch to every gate caller', () => {
   })
 })
 
-describe('the watcher reads no branch', () => {
-  it('cd-live-revision.yml reads no branch: the live check compares C00 with the deployment record', () => {
-    expect(code(read('.github/workflows/cd-live-revision.yml'))).not.toMatch(/cheese\/main|BRANCH/)
-    expect(code(read('scripts/cd-watch.mjs'))).not.toMatch(/live[\s\S]{0,600}BRANCH/)
+describe('cd-live-revision.yml', () => {
+  it('takes the repository default branch for observation lookup', () => {
+    const watcher = code(read('.github/workflows/cd-live-revision.yml'))
+    expect(job(watcher, 'live-revision')).toContain(`DOOP_DEPLOY_BRANCH: ${DEFAULT_BRANCH}`)
+    expect(job(watcher, 'record-live')).not.toContain('DOOP_DEPLOY_BRANCH')
+    expect(watcher).not.toMatch(/cheese\/main|refs\/heads\/main/)
   })
 })
 

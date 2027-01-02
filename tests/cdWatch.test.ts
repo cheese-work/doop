@@ -1,4 +1,3 @@
-import { onlyLiveObservationPending } from '../scripts/deploy-gate.mjs'
 import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -10,7 +9,7 @@ import * as watch from '../scripts/cd-watch.mjs'
 // @ts-expect-error plain .mjs without types
 import { buildEvidence } from '../scripts/deploy-evidence.mjs'
 // @ts-expect-error plain .mjs without types
-import { decideRun } from '../scripts/deploy-gate.mjs'
+import { decideRun, onlyLiveObservationPending } from '../scripts/deploy-gate.mjs'
 
 /* CHE-5550 (train S7, plan CHE-5474 C-7): the two watchers' decisions as pure functions. The CLI and the
    workflows only feed them facts read from GitHub and from C00's /healthz. */
@@ -52,6 +51,7 @@ const {
     runId?: string
     runAttempt?: string
   }) => Record<string, unknown>
+  liveObservationError: (observation: Record<string, unknown> | null, now: number) => string | null
   slotCandidate: (
     runs: Record<string, unknown>[],
     slotMs: number,
