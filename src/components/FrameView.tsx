@@ -630,6 +630,12 @@ export const FrameView = memo(function FrameView({
   const keepMount = mounted || focused || (hidden && lastVisibleMount)
   /* eight Wasm mounts must not all boot at once: a frame renders its iframe when it has a boot slot */
   const linkedPreview = !!mountUrl && selected && isLinkedPreview(frame.id)
+  const hasRecordedBranch = useStore(({ canvas }) => {
+    if (!linkedPreview || !canvas) return false
+    const pageId = framePageId(canvas, frame)
+    return !!canvas.pages?.find((page) => page.id === pageId)?.mount
+  })
+  const unknownLinkedPreview = linkedPreview && !hasRecordedBranch
   const history = useBranchHistory()
   const historical = useStore((s) => (s.canvas ? history[framePageId(s.canvas, frame)] : undefined))
   const mountSlot = useMountBootSlot(frame, !!mountUrl && keepMount && !historical, selected, hidden)
@@ -3252,12 +3258,12 @@ export const FrameView = memo(function FrameView({
                       )}
                     </>
                   ))}
-                {(historical || linkedPreview) && (
+                {(historical || unknownLinkedPreview) && (
                   <div
                     className="pointer-events-none absolute inset-x-0 bottom-0 z-[6] bg-surface p-2 text-label text-ink"
                     role="status"
                   >
-                    {linkedPreview && <div>Earlier preview · branch unknown</div>}
+                    {unknownLinkedPreview && <div>Earlier preview · branch unknown</div>}
                     {historical && (
                       <div>
                         {historicalBranchLabel[historical]} ·{' '}

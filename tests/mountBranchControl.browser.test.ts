@@ -81,6 +81,27 @@ describe.skipIf(!findBrowserPath())('mounted branch navigation', () => {
     await assertScoped()
   })
   it.each([
+    ['recorded', { kind: 'branch', app: 'sa004', branch: 'main' } as const, false],
+    ['unrecorded', undefined, true],
+  ])('shows the expected provenance for a frame link on a %s page', async (_kind, mount, showsUnknown) => {
+    const page = await pages.open()
+    await page.setViewport({ width: 1440, height: 844 })
+    const frame = {
+      ...canvasFrame({ id: 'home', name: 'Home', x: 30, y: 20, width: 390, height: 844 }),
+      html: mountMarkerHtml('/api/mounts/apps/sa004/main/?screen=Home'),
+    }
+    await prepareCanvasPage(page, {
+      '/api/mounts/apps/index.json': [{ app: 'sa004', branch: 'main', screens: ['Home'] }],
+    })
+    await showCanvasPage(page, [frame], '?frame=home', {
+      pages: [{ id: 'main', name: 'Main', mount }],
+    })
+    await page.waitForFunction(() => window.canvasPageHarness.selectedFrameId() === 'home')
+    const stageText = await page.$eval('.stage', (stage) => stage.textContent)
+    expect(stageText?.includes('Earlier preview · branch unknown')).toBe(showsUnknown)
+  })
+
+  it.each([
     ['merged', 'Branch merged'],
     ['deleted', 'Branch deleted'],
   ])('keeps a %s page and its frame reachable', async (status, label) => {
@@ -112,7 +133,7 @@ describe.skipIf(!findBrowserPath())('mounted branch navigation', () => {
       { timeout: 5000 },
       label,
     )
-    expect(await page.$eval('.stage', (stage) => stage.textContent)).toContain('Earlier preview · branch unknown')
+    expect(await page.$eval('.stage', (stage) => stage.textContent)).not.toContain('Earlier preview · branch unknown')
     const preview = status === 'merged' ? 'Last stored preview' : 'No stored preview available'
     await page.waitForFunction((label) => document.body.innerText.includes(label), { timeout: 8000 }, preview)
     if (status === 'merged') expect(await page.$('img[data-testid=mount-snapshot]')).not.toBeNull()
