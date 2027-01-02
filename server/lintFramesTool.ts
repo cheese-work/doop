@@ -17,6 +17,8 @@ import {
   type LintRowInput,
   type WindowFrame,
 } from '../shared/frameLintResult.ts'
+import { env } from './env.ts'
+import { readMountLint } from './mountFrames.ts'
 import { lintFrame } from './frameLint.ts'
 import { scanPage, type PageScan } from './frameLintPageScan.ts'
 
@@ -113,13 +115,15 @@ function merge(frame: WindowFrame, source: FrameSource, outs: FrameViewportResul
   })
 }
 
-/** Reason reported when a frame mounts an external/Compose app instead of HTML DOM markup. */
-export const UNSUPPORTED_MOUNT_REASON =
-  'unsupported: mounted frame (HTML DOM lint does not inspect Compose/Wasm canvas; verify responsive layout in the mounted preview)'
-
 async function lintOne(frame: WindowFrame, source: FrameSource, signal: AbortSignal): Promise<LintRowInput> {
-  if (detectMountUrl(source.html) !== null) {
-    return row(frame, source, { status: 'NOT-RUN', reason: UNSUPPORTED_MOUNT_REASON, viewports: [], findings: [] })
+  const mountUrl = detectMountUrl(source.html)
+  if (mountUrl !== null) {
+    const check = await readMountLint(
+      { upstreamUrl: env.MOUNT_UPSTREAM_URL, timeoutMs: env.MOUNT_UPSTREAM_TIMEOUT_MS },
+      mountUrl,
+      signal,
+    )
+    return row(frame, source, signal.aborted ? { reason: 'aborted' } : check)
   }
   const sizes = [{ width: source.width, height: source.height }]
   if (Math.round(source.width) !== NARROW_VIEWPORT_WIDTH) {
