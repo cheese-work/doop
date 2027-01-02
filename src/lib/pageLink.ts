@@ -2,8 +2,8 @@ import { defaultPageId, framePageId, openingPageId, type LinkedCanvas } from '..
 
 export { defaultPageId, openingPageId }
 
-export { MOUNT_VIEW } from '../../shared/mountViews'
-import { MOUNT_VIEW } from '../../shared/mountViews'
+export { MOUNT_VIEW } from '../../shared/mountViewId'
+import { MOUNT_VIEW } from '../../shared/mountViewId'
 
 /** A page link is `/c/<canvas>?page=<page>`. It always names its page, the
  *  default one too, so it keeps meaning that page when the default moves. */

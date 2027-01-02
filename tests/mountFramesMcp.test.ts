@@ -866,7 +866,9 @@ describe('switch_mount_branch (RC-619)', () => {
         screen: 'Cart',
       })
       const locked = (second.parsed.frame as { id: string }).id
-      await call(client, 'update_frame', { frame_id: locked, locked: true })
+      const lockedResult = await call(client, 'update_frame', { frame_id: locked, locked: true })
+      expect(lockedResult.isError, lockedResult.raw).toBe(false)
+      expect(store.getFrame(locked)?.locked).toBe(true)
       const before = framesNow().map((f) => f.html)
 
       const r = await call(client, 'switch_mount_branch', { canvas_id: 'c1', app: 'shop', branch: 'next' })
