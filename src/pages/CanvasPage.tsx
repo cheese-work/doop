@@ -60,7 +60,7 @@ import { ShareModal } from '../components/ShareModal'
 import { ExportModal } from '../components/ExportModal'
 import { CardFailureNotices } from '../components/CardFailureNotices'
 import { pageFrames } from '../../shared/pages'
-import type { Frame } from '../../shared/types'
+import type { ClientCanvas, Frame } from '../../shared/types'
 import { PresentMode } from '../components/PresentMode'
 import { CommandPalette } from '../components/CommandPalette'
 import { MainMenu } from '../components/MainMenu'
@@ -339,9 +339,7 @@ export function CanvasPage({
     openCanvasId !== undefined && openCanvasName !== undefined ? { id: openCanvasId, name: openCanvasName } : null,
     canvasId,
   )
-  const mountPages = useStore(
-    (s) => !!s.canvas && (s.canvas.pages?.some((page) => page.mount) || s.canvas.frames.some(frameMountSource)),
-  )
+  const mountPages = useStore(selectMountPages)
   /* Play starts on the selected frame, or on the page's flow start; the page
      holds only whether there is one, and the press works out which */
   const canPresent = useStore((s) => !!presentStartFrame(s.canvas, s.selectedId, s.activePageId))
@@ -1898,6 +1896,17 @@ function CanvasName({ readOnly }: { readOnly: boolean }) {
       }}
     />
   )
+}
+
+/* Cache the HTML scan by canvas while keeping the selected value a boolean. */
+const mountPagesCache = new WeakMap<ClientCanvas, boolean>()
+function selectMountPages({ canvas }: ReturnType<typeof useStore.getState>): boolean {
+  if (!canvas) return false
+  const cached = mountPagesCache.get(canvas)
+  if (cached !== undefined) return cached
+  const mountPages = canvas.pages?.some((page) => page.mount) || canvas.frames.some(frameMountSource)
+  mountPagesCache.set(canvas, mountPages)
+  return mountPages
 }
 
 /* detectMountUrl scans the whole HTML and a store selector runs on every change */

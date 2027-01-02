@@ -255,6 +255,7 @@
       ],
       "jsPlugins": [{ "name": "eslint-js", "specifier": "oxlint-plugin-eslint" }],
       "rules": {
+        "typescript/no-misused-promises": ["error", { "checksVoidReturn": false, "checksSpreads": false }],
         "eslint-js/no-restricted-syntax": [
           "error",
           {

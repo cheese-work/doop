@@ -99,14 +99,7 @@ const cloudTools = [
 ]
 const exceptions: Record<string, string> = {
   import_figma: 'Editable import follows the Figma connection and frame browser in RC-1318.',
-  create_folder: 'Folder APIs are part of the upstream v0.18 sync (#346).',
-  delete_folder: 'Upstream folder API in #346.',
-  list_folders: 'Upstream folder API in #346.',
-  move_canvas: 'Upstream folder API in #346.',
-  update_folder: 'Upstream folder API in #346.',
-  delete_canvas: 'Canvas lifecycle writes use the private instance’s canvas UI.',
   duplicate_canvas: 'Canvas duplication uses the private instance’s canvas UI.',
-  set_canvas_thumbnail: 'Cloud canvas thumbnail tool is outside this port.',
   export_to_canva: 'Canva outbound connection is outside this port.',
   import_from_canva: 'Canva inbound connection is outside this port.',
   get_page_insights: 'Cloud analytics integration is outside this port.',

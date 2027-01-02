@@ -163,7 +163,7 @@ export const figmaExtension: ServerExtension = {
   canvasRouter: ({ requireCanvas, takeImportSlot }) => {
     const router = express.Router({ mergeParams: true })
     router.post<{ id: string }>('/', async (req, res) => {
-      if (!requireCanvas(req, res, req.params.id, 'edit')) return
+      if (!(await requireCanvas(req, res, req.params.id, 'edit'))) return
       if (!req.user) return res.status(401).json({ error: 'Sign in to open a Figma file.' })
       const url = z.string().max(2048).safeParse(req.body?.url)
       if (!url.success) return res.status(400).json({ error: 'Paste a Figma Design link.' })
