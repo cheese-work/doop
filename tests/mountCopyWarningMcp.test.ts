@@ -14,11 +14,21 @@ vi.mock('../server/db/persist.ts', () => ({
   saveDecision: () => {},
   saveProposal: () => {},
   saveCanvas: () => {},
-  saveFrame: () => {},
+  saveFrame: vi.fn(),
+  saveComponent: () => {},
+  refreshAssetRefs: () => {},
   saveFrameNow: async () => {},
   saveFrameVersion: () => {},
   deleteFrame: () => {},
   listFrameVersions: async () => [],
+}))
+vi.mock('../server/analytics.ts', async (original) => ({
+  ...(await original<typeof import('../server/analytics.ts')>()),
+  capture: vi.fn(),
+}))
+vi.mock('../server/importer.ts', async (original) => ({
+  ...(await original<typeof import('../server/importer.ts')>()),
+  importPage: async () => ({ title: 'Source snapshot', width: 800, height: 600, html: '<p>Source</p>' }),
 }))
 vi.mock('../server/resident.ts', () => ({ onFeedback: () => {} }))
 vi.mock('../server/distill.ts', () => ({ onDecision: () => {} }))
@@ -27,6 +37,8 @@ vi.mock('../server/assets.ts', async (original) => ({
   imagesForFrames: async () => new Map(),
 }))
 
+const { capture } = await import('../server/analytics.ts')
+const { saveFrame } = await import('../server/db/persist.ts')
 const actions = await import('../server/actions.ts')
 const { buildMcpServer } = await import('../server/mcp.ts')
 const { store } = await import('../server/store.ts')
@@ -95,31 +107,144 @@ async function call(name: string, args: Record<string, unknown>) {
 
 const create = (name: string, pageId = 'p1') => call('create_frame', { canvas_id: 'c', pageId, name, html: PAGE })
 
+it('refuses a new HTML screen on a different page without saving it', async () => {
+  vi.mocked(saveFrame).mockClear()
+  vi.mocked(capture).mockClear()
+  const { text, isError } = await create('Account setup', 'p2')
+  expect(isError).toBe(true)
+  expect(text).toContain('@Preview')
+  expect(text).toContain('push')
+  expect(text).toContain('Doop does not build it automatically')
+  expect(store.getCanvas('c')!.frames.map((f) => f.id)).toEqual(['mount', 'copy', 'other'])
+  expect(saveFrame).not.toHaveBeenCalled()
+  expect(capture).toHaveBeenCalledWith(OWNER, 'mount_html_policy', {
+    outcome: 'refused',
+    via: 'mcp',
+    tool: 'create_frame',
+  })
+})
+
+it('refuses an unlabelled webpage import when the mount is on another page', async () => {
+  const canvas = store.getCanvas('c')!
+  canvas.pages!.reverse()
+  vi.mocked(saveFrame).mockClear()
+  vi.mocked(capture).mockClear()
+  const result = await call('import_webpage', { canvas_id: 'c', url: 'example.com' })
+  expect(result.isError).toBe(true)
+  expect(result.text).toContain('@Preview')
+  expect(canvas.frames.map(({ id }) => id)).toEqual(['mount', 'copy', 'other'])
+  expect(saveFrame).not.toHaveBeenCalled()
+  expect(capture).toHaveBeenCalledWith(OWNER, 'mount_html_policy', {
+    outcome: 'refused',
+    via: 'mcp',
+    tool: 'import_webpage',
+  })
+})
+
+it('defaults to refusing an agent create even if the caller omits policy metadata', async () => {
+  const { createImportedWebpageFrame } = await import('../server/webpageImport.ts')
+  const actor = actions.resolveActor({ name: 'Tester', kind: 'agent' })
+  await expect(createImportedWebpageFrame({ canvasId: 'c', url: 'example.com', actor })).rejects.toThrow(
+    'No frame was saved',
+  )
+  expect(store.getCanvas('c')!.frames).toHaveLength(3)
+})
+
+it('saves and counts a reference import with a reason on the other page', async () => {
+  const canvas = store.getCanvas('c')!
+  canvas.pages!.reverse()
+  vi.mocked(capture).mockClear()
+  const result = await call('import_webpage', {
+    canvas_id: 'c',
+    url: 'example.com',
+    non_screen_reason: '  Reference snapshot  ',
+  })
+  expect(result.isError).toBe(false)
+  const imported = canvas.frames.find((frame) => frame.name === 'Source snapshot')
+  expect(imported).toMatchObject({ pageId: 'p2', nonScreenReason: 'Reference snapshot' })
+  expect(capture).toHaveBeenCalledWith(OWNER, 'mount_html_policy', {
+    outcome: 'allowed_with_reason',
+    via: 'mcp',
+    tool: 'import_webpage',
+  })
+})
+
+it('counts a component main on a mounted canvas and leaves the component tool available', async () => {
+  vi.mocked(capture).mockClear()
+  const result = await call('create_component', { canvas_id: 'c', name: 'Checkout label', html: '<p>Checkout</p>' })
+  expect(result.isError, result.text).toBe(false)
+  expect(capture).toHaveBeenCalledWith(OWNER, 'mount_html_policy', {
+    outcome: 'allowed_component',
+    via: 'mcp',
+    tool: 'create_component',
+  })
+})
+
 describe('an HTML copy of a mounted screen', () => {
-  it.each(['Sa004Premium · logo mới (PR #554)', 'Premium · nền tối (PR #555)', 'old sa004premium'])(
-    'is created, with a warning and the next step: %s',
-    async (name) => {
-      const { text, isError } = await create(name)
-      expect(isError).toBe(false)
-      expect(text).toContain('"ok": true')
-      expect(text).toContain(WARNING)
-      expect(text).toContain('Sa004Premium')
-      expect(text).toContain('change the Kotlin')
-      expect(text).toContain('push')
-      expect(text).toContain('Doop does not build it automatically')
-      expect(store.getCanvas('c')!.frames.some((f) => f.name === name)).toBe(true)
-    },
-  )
+  it('refuses an empty streaming frame on the other page', async () => {
+    expect((await call('create_frame', { canvas_id: 'c', pageId: 'p2', name: 'Draft', html: '' })).isError).toBe(true)
+    expect(store.getCanvas('c')!.frames).toHaveLength(3)
+  })
 
-  it.each(['Connected result · Premium offer', 'Sa004PremiumOffer', 'Settings · dark'])(
-    'is not seen in an unrelated name: %s',
-    async (name) => {
-      expect((await create(name)).text).not.toContain(WARNING)
-    },
-  )
+  it('saves a short reason on a non-screen frame and keeps it through a whole-frame edit', async () => {
+    const { isError, text } = await call('create_frame', {
+      canvas_id: 'c',
+      pageId: 'p2',
+      name: 'Store asset',
+      html: '',
+      non_screen_reason: '  Store artwork  ',
+    })
+    expect(isError).toBe(false)
+    expect(text).toContain('Store artwork')
+    const frame = store.getCanvas('c')!.frames.find((f) => f.name === 'Store asset')!
+    expect(frame.nonScreenReason).toBe('Store artwork')
+    expect(capture).toHaveBeenCalledWith(OWNER, 'mount_html_policy', {
+      outcome: 'allowed_with_reason',
+      via: 'mcp',
+      tool: 'create_frame',
+    })
+    expect((await call('set_frame_html', { frame_id: frame.id, html: PAGE })).isError).toBe(false)
+    expect(store.getFrame(frame.id)?.nonScreenReason).toBe('Store artwork')
+  })
 
-  it('is only looked for on the page of the mounted screen', async () => {
-    expect((await create('Sa004Premium · logo mới', 'p2')).text).not.toContain(WARNING)
+  it('refuses a blank or overlong reason', async () => {
+    for (const non_screen_reason of ['   ', 'x'.repeat(161)]) {
+      expect(
+        (await call('create_frame', { canvas_id: 'c', pageId: 'p2', name: 'New', html: PAGE, non_screen_reason }))
+          .isError,
+      ).toBe(true)
+    }
+    expect(store.getCanvas('c')!.frames).toHaveLength(3)
+  })
+
+  it('allows a new HTML frame on a canvas without a mount', async () => {
+    const canvas = store.createCanvas('HTML canvas', OWNER)
+    expect((await call('create_frame', { canvas_id: canvas.id, name: 'New screen', html: PAGE })).isError).toBe(false)
+    expect(canvas.frames).toHaveLength(1)
+  })
+
+  it('allows human frame creation and mount frame creation', async () => {
+    const human = actions.resolveActor({ name: 'Editor', kind: 'user' })
+    expect(
+      actions.createFrame('c', { name: 'Browser design', pageId: 'p2', html: PAGE }, human, { kind: 'new' })?.html,
+    ).toContain('Premium')
+    expect(
+      (await call('create_frame', { canvas_id: 'c', pageId: 'p2', name: 'New mount', html: MOUNT_HTML })).isError,
+    ).toBe(false)
+  })
+
+  it.each([
+    ['set_frame_html', { html: PAGE }],
+    [
+      'set_frame_html',
+      { html: '<meta name="doop-missing-screen" content="/api/mounts/apps/sa004/next/?screen=Premium">' + PAGE },
+    ],
+    ['append_frame_html', { html_chunk: PAGE, start: true, done: true }],
+  ])('refuses to turn a mount into an HTML frame via %s', async (tool, args) => {
+    const { text, isError } = await call(tool, { frame_id: 'mount', ...args })
+    expect(isError).toBe(true)
+    expect(text).toContain('change the Kotlin')
+    expect(store.getFrame('mount')!.html).toBe(MOUNT_HTML)
   })
 
   it('does not rule out an automatic build once screen builds are on', async () => {
@@ -128,7 +253,7 @@ describe('an HTML copy of a mounted screen', () => {
     reloadEnv()
     try {
       const { text } = await create('Sa004Premium · logo')
-      expect(text).toContain(WARNING)
+      expect(text).toContain('@Preview')
       expect(text).toContain('pick the branch for a build')
       expect(text).not.toContain('does not build it automatically')
     } finally {

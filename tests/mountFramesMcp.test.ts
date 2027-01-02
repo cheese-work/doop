@@ -361,10 +361,14 @@ describe('upsert_mount_frame', () => {
     }
   })
 
-  it('updates the frame it is given, keeping its id, and retitles, repoints and resizes it', async () => {
+  it('updates the frame it is given, keeping its id, and retitles, changes its screen and resizes it', async () => {
     const { client, close } = await connect()
     try {
-      const created = await call(client, 'upsert_mount_frame', { canvasId: 'c1', title: 'Cart', mountUrl: MOUNT })
+      const created = await call(client, 'upsert_mount_frame', {
+        canvasId: 'c1',
+        title: 'Cart',
+        mountUrl: '/api/mounts/apps/shop/main/',
+      })
       const id = (created.parsed.frame as { id: string }).id
       const r = await call(client, 'upsert_mount_frame', {
         canvasId: 'c1',
@@ -609,7 +613,6 @@ describe('upsert_mount_frame', () => {
         title: 'Main',
         mountUrl: '/api/mounts/apps/shop/main/',
         screen: 'Anything',
-        allowSecondBranch: true,
       })
       expect(unlisted.isError).toBe(false)
       expect(store.getCanvas('c1')!.frames).toHaveLength(2)
@@ -646,18 +649,103 @@ describe('switch_mount_branch (RC-619)', () => {
   }
   const framesNow = () => store.getCanvas('c1')!.frames
 
-  it('will not add a second branch of an app already on the page: it offers the switch instead', async () => {
+  it('appends a page for another branch and reuses it on the next insert', async () => {
     const { client, close } = await setup()
     try {
-      const args = { canvasId: 'c1', title: 'Cart', mountUrl: NEXT, screen: 'Cart' }
-      const r = await call(client, 'upsert_mount_frame', args)
-      expect(r.isError).toBe(true)
-      expect(r.raw).toMatch(/already shows shop \/ design-cart.*switch_mount_branch/s)
-      expect(framesNow()).toHaveLength(1)
+      const before = { ...framesNow()[0]! }
+      const args = { canvasId: 'c1', pageId: before.pageId, title: 'Cart', mountUrl: NEXT, screen: 'Cart' }
+      const inserted = await call(client, 'upsert_mount_frame', args)
+      expect(inserted.isError).toBe(false)
+      const page = store.getCanvas('c1')!.pages!.at(-1)!
+      expect(page.name).toBe('shop / next')
+      expect(inserted.parsed.frame).toMatchObject({ pageId: page.id })
+      expect(framesNow().find((frame) => frame.id === before.id)).toEqual(before)
 
-      const anyway = await call(client, 'upsert_mount_frame', { ...args, allowSecondBranch: true })
-      expect(anyway.isError).toBe(false)
-      expect(framesNow()).toHaveLength(2)
+      const again = await call(client, 'upsert_mount_frame', { ...args, title: 'Home', screen: 'Home' })
+      expect(again.parsed.frame).toMatchObject({ pageId: page.id })
+      expect(store.getCanvas('c1')!.pages).toHaveLength(3)
+    } finally {
+      await close()
+    }
+  })
+
+  it('refuses an in-place switch on a page with a recorded source', async () => {
+    const { client, close } = await setup()
+    try {
+      const args = { canvasId: 'c1', pageId: 'p1', title: 'Cart', mountUrl: NEXT, screen: 'Cart' }
+      const added = await call(client, 'upsert_mount_frame', args)
+      const { pageId } = added.parsed.frame as { pageId: string }
+      const before = framesNow().map((frame) => ({ ...frame }))
+      const switched = await call(client, 'switch_mount_branch', {
+        canvas_id: 'c1',
+        pageId,
+        app: 'shop',
+        branch: 'design-cart',
+      })
+      expect(switched.isError).toBe(true)
+      expect(switched.raw).toContain('upsert_mount_frame')
+      expect(framesNow()).toEqual(before)
+    } finally {
+      await close()
+    }
+  })
+
+  it.each(['repoint', 'move'] as const)(
+    'refuses a frameId %s that conflicts with the page source',
+    async (operation) => {
+      const { client, close, id } = await setup()
+      try {
+        const canvasId = 'c1'
+        const added = await call(client, 'upsert_mount_frame', {
+          canvasId,
+          pageId: 'p1',
+          title: 'Next cart',
+          mountUrl: NEXT,
+          screen: 'Cart',
+        })
+        expect(added.isError).toBe(false)
+        const branchFrame = added.parsed.frame as { id: string; pageId: string }
+        const target = operation === 'move' ? { frameId: id, pageId: branchFrame.pageId } : { frameId: branchFrame.id }
+        const update = { canvasId, ...target, title: 'Updated home', x: 4000 }
+
+        const before = structuredClone(store.getCanvas(canvasId))
+        const refused = await call(client, 'upsert_mount_frame', { ...update, mountUrl: MOUNT, screen: 'Cart' })
+        expect(refused.isError).toBe(true)
+        expect(refused.raw).toContain('shop / next')
+        expect(store.getCanvas(canvasId)).toEqual(before)
+
+        const accepted = await call(client, 'upsert_mount_frame', { ...update, mountUrl: NEXT, screen: 'Home' })
+        expect(accepted.isError).toBe(false)
+        expect(accepted.parsed.frame).toMatchObject({ id: target.frameId, pageId: branchFrame.pageId })
+        expect(detectMountUrl(store.getFrame(target.frameId)!.html)).toBe(`${NEXT}?screen=Home`)
+      } finally {
+        await close()
+      }
+    },
+  )
+
+  it.each(['repoint', 'move'] as const)('protects an inferred page source on frameId %s', async (operation) => {
+    const { client, close, id } = await setup()
+    try {
+      const canvasId = 'c1'
+      expect(store.getCanvas(canvasId)!.pages!.find((page) => page.id === 'p1')?.mount).toBeUndefined()
+      let target = { frameId: id, pageId: undefined as string | undefined }
+      if (operation === 'move') {
+        const added = await call(client, 'upsert_mount_frame', { canvasId, title: 'Next home', mountUrl: NEXT })
+        expect(added.isError).toBe(false)
+        target = { frameId: (added.parsed.frame as { id: string }).id, pageId: 'p1' }
+      }
+      const update = { canvasId, ...target, title: 'Updated cart', x: 4000 }
+
+      const before = structuredClone(store.getCanvas(canvasId))
+      const refused = await call(client, 'upsert_mount_frame', { ...update, mountUrl: NEXT, screen: 'Home' })
+      expect(refused.isError).toBe(true)
+      expect(refused.raw).toContain('shop / design-cart')
+      expect(store.getCanvas(canvasId)).toEqual(before)
+
+      const accepted = await call(client, 'upsert_mount_frame', { ...update, mountUrl: MOUNT, screen: 'Cart' })
+      expect(accepted.isError).toBe(false)
+      expect(accepted.parsed.frame).toMatchObject({ id: target.frameId, pageId: 'p1', name: update.title })
     } finally {
       await close()
     }
@@ -701,7 +789,18 @@ describe('switch_mount_branch (RC-619)', () => {
     const { client, close } = await setup()
     try {
       const added = { canvasId: 'c1', title: 'Cart next', mountUrl: NEXT, screen: 'Cart', allowSecondBranch: true }
-      await call(client, 'upsert_mount_frame', added)
+      const refused = await call(client, 'upsert_mount_frame', added)
+      expect(refused.isError).toBe(true)
+      expect(framesNow()).toHaveLength(1)
+      const { mountMarkerHtml } = await import('../shared/mountApps.ts')
+      const { systemContext } = await import('../server/writePolicy.ts')
+      store.createFrame(
+        systemContext(),
+        'c1',
+        { name: added.title, pageId: 'p1', html: mountMarkerHtml(`${NEXT}?screen=Cart`) },
+        OWNER,
+        { kind: 'new' },
+      )
       const before = framesNow().map((f) => f.html)
       const args = { canvas_id: 'c1', app: 'shop', branch: 'next' }
 

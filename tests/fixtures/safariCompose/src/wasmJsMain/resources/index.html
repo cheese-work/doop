@@ -13,8 +13,7 @@
       }
     </style>
     <script>
-      // SafariDriver may omit WebGL layers from screenshots. Preserve the
-      // fixture's drawing buffer so the driver can verify actual pixels.
+      // Retain the fixture's buffer between frames for the Safari 27.2 WebGL workaround.
       const getContext = HTMLCanvasElement.prototype.getContext
       const composeContexts = new Set()
       HTMLCanvasElement.prototype.getContext = function (type, options) {
@@ -25,19 +24,6 @@
         if (context) composeContexts.add(context)
         return context
       }
-      // CMP-11109: Safari 27.2 can miss frames drawn by a Wasm animation callback.
-      // Keep the animation callback in JavaScript and submit any queued GL commands.
-      const scheduleFrame = window.requestAnimationFrame.bind(window)
-      window.requestAnimationFrame = (callback) =>
-        scheduleFrame((time) => {
-          try {
-            callback(time)
-          } finally {
-            for (const gl of composeContexts) {
-              if (gl.canvas.isConnected && !gl.isContextLost()) gl.flush()
-            }
-          }
-        })
       window.readComposeCenterPixel = () => {
         for (const gl of composeContexts) {
           const { drawingBufferWidth: width, drawingBufferHeight: height, canvas } = gl
@@ -55,6 +41,19 @@
         }
         return null
       }
+      // CMP-11109: Safari 27.2 can miss frames drawn by a Wasm animation callback.
+      // Keep the animation callback in JavaScript and submit any queued GL commands.
+      const scheduleFrame = window.requestAnimationFrame.bind(window)
+      window.requestAnimationFrame = (callback) =>
+        scheduleFrame((time) => {
+          try {
+            callback(time)
+          } finally {
+            for (const gl of composeContexts) {
+              if (gl.canvas.isConnected && !gl.isContextLost()) gl.flush()
+            }
+          }
+        })
     </script>
     <script src="fixture.js" defer></script>
   </head>
