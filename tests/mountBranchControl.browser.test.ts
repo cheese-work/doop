@@ -125,7 +125,8 @@ describe.skipIf(!findBrowserPath())('mounted branch navigation', () => {
     await prepareCanvasPage(page, {
       '/api/canvases/c/github/branch-history': { pages: { old: status } },
     })
-    await showCanvasPage(page, [frame], '?frame=old-home', {
+    const search = status === 'merged' ? '?frame=old-home&view=390.en' : '?frame=old-home'
+    await showCanvasPage(page, [frame], search, {
       pages: [{ id: 'old', name: 'Old', mount: { kind: 'branch', app: 'sa004', branch: 'old' } }],
     })
     await page.waitForFunction(
@@ -181,7 +182,7 @@ describe.skipIf(!findBrowserPath())('mounted branch navigation', () => {
       await prepareCanvasPage(page, { '/api/canvases/c/people': [] })
       await showCanvasPage(page, [frame], '?frame=old-home&comment=old-note', {}, [comment])
       await page.waitForFunction(() => window.canvasPageHarness.selectedFrameId() === 'old-home')
-      const label = branch ? 'Earlier preview · SA004 / release/original' : 'Earlier preview · branch unknown'
+      const label = branch ? 'Earlier preview · SA004 / release/original' : 'Branch unknown'
       await page.waitForFunction(
         (text) => {
           const thread = document.querySelector('[data-comment-popover]')?.textContent

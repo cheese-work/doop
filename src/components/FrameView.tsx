@@ -587,8 +587,11 @@ export const FrameView = memo(function FrameView({
   const [everEdited, setEverEdited] = useState(false)
   /* a frame that declares a neutral extension mount is that live page, not a doop document */
   const baseMountUrl = detectMountUrl(frame.html)
+  const history = useBranchHistory()
+  const historical = useStore((s) => (s.canvas ? history[framePageId(s.canvas, frame)] : undefined))
   const pageView = useContext(MountPageViewContext)
-  const appliesView = !offPage && !!baseMountUrl && !!pageView?.source && viewSource(baseMountUrl) === pageView.source
+  const appliesView =
+    !historical && !offPage && !!baseMountUrl && !!pageView?.source && viewSource(baseMountUrl) === pageView.source
   const variant = appliesView ? pageView.selected : undefined
   const mountFit = mountViewFit(frame.width, variant?.width)
   const unavailableView = appliesView && !!pageView.requested && !variant
@@ -650,8 +653,6 @@ export const FrameView = memo(function FrameView({
     return !!canvas.pages?.find((page) => page.id === pageId)?.mount
   })
   const unknownLinkedPreview = linkedPreview && !hasRecordedBranch
-  const history = useBranchHistory()
-  const historical = useStore((s) => (s.canvas ? history[framePageId(s.canvas, frame)] : undefined))
   const mountSlot = useMountBootSlot(frame, !!mountUrl && keepMount && !historical, selected, hidden)
   /* RC-290: the frame's picture (its last snapshot, else the server's) stands in while it holds no iframe and covers a
      booting page until it says ready; old pictures stay visible while the current build is captured */
