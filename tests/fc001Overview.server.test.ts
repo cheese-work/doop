@@ -95,6 +95,12 @@ it('inlines only an authorized, current FC001 overview in the first document', a
   const dir = server.dataDir
   await server.settleWrites()
   await server.stop({ keepData: true })
+  server = await startServer({ ...env, DOOP_FC001_OVERVIEW_FILE: join(dir, 'missing.json') }, dir)
+  expect((await fetch(server.base + '/healthz')).ok).toBe(true)
+  const fallback = await owner.get(path)
+  expect(await fallback.text()).toBe(baseline)
+  expect(fallback.headers.get('cache-control')).not.toContain('no-store')
+  await server.stop({ keepData: true })
   server = await startServer({ ...env, DOOP_FC001_OVERVIEW_FILE: file }, dir)
 
   const allowed = await owner.get(path)
