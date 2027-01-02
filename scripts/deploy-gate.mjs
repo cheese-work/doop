@@ -184,6 +184,16 @@ function entryOf({ event, actor, trigger, attempt, inputs = {}, extra }) {
 // down. Anything that cannot be read throws: the callers refuse, they never read "not busy" from it.
 const CD_DEPLOY = 'cd-deploy.yml'
 const UNFINISHED = ['queued', 'in_progress', 'waiting', 'requested', 'pending']
+// The optional read runs after evidence and never joins the deploy concurrency group.
+export function onlyLiveObservationPending(jobs) {
+  return (
+    Array.isArray(jobs) &&
+    jobs.some((job) => job.name === 'observe-live') &&
+    jobs.some((job) => job.name === 'evidence' && job.status === 'completed') &&
+    jobs.every((job) => job.name === 'observe-live' || job.status === 'completed')
+  )
+}
+
 async function olderUnfinished({ repo, runId, ghApi }) {
   const own = /^[1-9]\d*$/.test(String(runId ?? '')) ? Number(runId) : NaN
   if (!Number.isSafeInteger(own)) throw new Error(`'${runId ?? ''}' is not a run id`)
@@ -198,7 +208,12 @@ async function olderUnfinished({ repo, runId, ghApi }) {
       throw new Error(`the ${status} list is longer than one page`)
     for (const r of runs) {
       if (!Number.isSafeInteger(Number(r?.id))) throw new Error(`a ${status} run has no id`)
-      if (Number(r.id) < own) older.push({ id: Number(r.id), status })
+      if (Number(r.id) >= own) continue
+      if (status === 'in_progress' && Number.isSafeInteger(r.run_attempt)) {
+        const jobs = await ghApi(`repos/${repo}/actions/runs/${r.id}/attempts/${r.run_attempt}/jobs?per_page=100`)
+        if (jobs?.total_count <= jobs?.jobs?.length && onlyLiveObservationPending(jobs.jobs)) continue
+      }
+      older.push({ id: Number(r.id), status })
     }
   }
   return older.sort((a, b) => a.id - b.id)

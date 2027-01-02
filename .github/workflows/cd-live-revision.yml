@@ -1,17 +1,10 @@
 # ci-policy: class=scheduled
 name: CD live revision
 
-# C-7.2 of the deploy train (CHE-5550, plan CHE-5474). Every 15 minutes, on the gate runner (which is on the
-# tailnet), `scripts/cd-watch.mjs live` reads `https://$DOOP_C00_HOST/healthz` and fails when the revision C00 serves
-# is behind the last successful D2 SHA. `/healthz` answers `{ ok, revision }`; the revision is the DOOP_REVISION
-# build arg of `image.yml`. The last successful D2 SHA comes from the deployment record D2 writes after each confirmed deploy (the `deploy-evidence`
-# artifacts are the fallback); an unreadable history fails this run too.
-#
-# The host is repo variable DOOP_C00_HOST, or the default in `scripts/cd-watch.mjs` (`c00Host`) when it is unset.
-#
-# The gate runner has read-only access. The separate hosted writer is off by default (CD_RECORD_LIVE).
-# The revision comparison runs only while DOOP_DEPLOY_TRAIN is `on`. Repo variable DOOP_CD_WATCH_ALARM=off makes a failed check a warning and the run green
-# (RC-148); the evidence is still uploaded. Unset or any other value keeps the failure. The job summary shows the states.
+# C-7.2: compare the latest C00 health observation from CD deploy with the last confirmed D2 SHA.
+# The observer runs on C00 and this scheduled job reads its artifact with a read-only token.
+# The comparison runs while DOOP_DEPLOY_TRAIN is on. DOOP_CD_WATCH_ALARM=off makes revision alarms advisory.
+# The separate hosted writer is off by default (CD_RECORD_LIVE).
 on:
   schedule:
     - cron: '7,22,37,52 * * * *'
@@ -24,7 +17,7 @@ permissions:
 jobs:
   live-revision:
     if: github.repository == 'cheese-work/doop'
-    runs-on: [self-hosted, Linux, X64, cheese-x99-gate]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       # The full history: the live SHA is placed against the last deployed SHA with `git merge-base --is-ancestor`.
@@ -38,14 +31,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           DOOP_DEPLOY_TRAIN: ${{ vars.DOOP_DEPLOY_TRAIN }}
-          DOOP_C00_HOST: ${{ vars.DOOP_C00_HOST }}
+          DOOP_DEPLOY_BRANCH: ${{ github.event.repository.default_branch }}
           DOOP_CD_WATCH_ALARM: ${{ vars.DOOP_CD_WATCH_ALARM }}
           CD_RECORD_LIVE: ${{ vars.CD_RECORD_LIVE }}
           LIVE_EVIDENCE_OUT: live-evidence.json
         run: node scripts/cd-watch.mjs live
       # The evidence of what C00 served (S2). Uploaded even when the check fails.
       - uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
-        if: always() && (vars.DOOP_DEPLOY_TRAIN == 'on' || vars.CD_RECORD_LIVE == 'true')
+        if: always()
         with:
           name: live-evidence
           path: live-evidence.json

@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { parse as parseYaml } from 'yaml'
 
 /* CHE-10091: the C00 runner group `c00-deploy` lists the workflow files that may use it. A workflow that asks for
    `cheese-c00-deploy` and is not on the list sits pending forever (CHE-9808: the separate `cd-lift.yml` did). Doop's
@@ -18,6 +19,37 @@ const code = (f: string) =>
 const workflows = readdirSync(dir).filter((f) => /\.ya?ml$/.test(f))
 
 describe('the C00 runner label stays inside the runner group allow-list', () => {
+  it('limits runner selection to checked hosted labels and the existing C00 runner', () => {
+    const hosted = new Set([
+      'ubuntu-latest',
+      'ubuntu-24.04',
+      'ubuntu-22.04',
+      'macos-latest',
+      'macos-15',
+      'macos-26',
+      'windows-latest',
+    ])
+    const offenders: string[] = []
+    for (const file of workflows) {
+      const workflow = parseYaml(readFileSync(`${dir}/${file}`, 'utf8')) as {
+        jobs: Record<string, { 'runs-on'?: unknown; uses?: string }>
+      }
+      for (const [name, job] of Object.entries(workflow.jobs)) {
+        const runner = job['runs-on']
+        const localWorkflow = runner === undefined && workflows.some((target) => job.uses === `./${dir}/${target}`)
+        const c00 =
+          ALLOWED.includes(file) &&
+          Array.isArray(runner) &&
+          runner.length === 2 &&
+          runner.includes('self-hosted') &&
+          runner.includes('cheese-c00-deploy')
+        if (localWorkflow || c00 || (typeof runner === 'string' && hosted.has(runner))) continue
+        offenders.push(`${file} / ${name}`)
+      }
+    }
+    expect(offenders).toEqual([])
+  })
+
   it('no workflow outside the allow-list asks for cheese-c00-deploy', () => {
     const offenders = workflows.filter((f) => !ALLOWED.includes(f) && code(f).includes('cheese-c00-deploy'))
     expect(offenders).toEqual([])

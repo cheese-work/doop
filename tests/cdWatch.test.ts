@@ -9,7 +9,7 @@ import * as watch from '../scripts/cd-watch.mjs'
 // @ts-expect-error plain .mjs without types
 import { buildEvidence } from '../scripts/deploy-evidence.mjs'
 // @ts-expect-error plain .mjs without types
-import { decideRun } from '../scripts/deploy-gate.mjs'
+import { decideRun, onlyLiveObservationPending } from '../scripts/deploy-gate.mjs'
 
 /* CHE-5550 (train S7, plan CHE-5474 C-7): the two watchers' decisions as pure functions. The CLI and the
    workflows only feed them facts read from GitHub and from C00's /healthz. */
@@ -26,6 +26,7 @@ const {
   quietSlotProof,
   confirmedSinceSlot,
   liveEvidence,
+  liveObservationError,
   diagnose,
   slotCandidate,
 } = watch as {
@@ -50,6 +51,7 @@ const {
     runId?: string
     runAttempt?: string
   }) => Record<string, unknown>
+  liveObservationError: (observation: Record<string, unknown> | null, now: number) => string | null
   slotCandidate: (
     runs: Record<string, unknown>[],
     slotMs: number,
@@ -359,7 +361,7 @@ describe('lastDeployed: the last successful D2 SHA, ordered by confirmation time
         throw new Error('must not read evidence')
       },
     })
-    expect(out).toEqual({ state: 'known', sha: A, source: 'deployment record' })
+    expect(out).toMatchObject({ state: 'known', sha: A, source: 'deployment record' })
   })
 
   it('is the record when the runs after it deployed nothing, and reads neither the record run nor a run that ended before it', async () => {
@@ -1294,18 +1296,38 @@ globalThis.fetch = async () => new Response(process.env.FAKE_HEALTHZ, { status: 
     return dir
   }
   function run(dir: string, args: string[], env: Record<string, string>) {
-    return spawnSync(process.execPath, ['--import', path.join(dir, 'preload.mjs'), CLI, ...args], {
-      encoding: 'utf8',
-      env: {
-        PATH: `${dir}:${process.env.PATH ?? ''}`,
-        FAKE_FIXTURE: path.join(dir, 'fixture.json'),
-        REPO: 'o/r',
-        DOOP_DEPLOY_TRAIN: 'on',
-        DOOP_DEPLOY_BRANCH: 'cheese/main', // CHE-11272: the watcher takes its branch as an explicit input
-        ...env,
-      },
-    })
+    const fixturePath = path.join(dir, 'fixture.json')
+    const invoke = (commands: string[], overrides: Record<string, string> = {}) =>
+      spawnSync(process.execPath, ['--import', path.join(dir, 'preload.mjs'), CLI, ...commands], {
+        cwd: dir,
+        encoding: 'utf8',
+        env: {
+          PATH: `${dir}:${process.env.PATH ?? ''}`,
+          FAKE_FIXTURE: fixturePath,
+          REPO: 'o/r',
+          DOOP_DEPLOY_TRAIN: 'on',
+          DOOP_DEPLOY_BRANCH: 'cheese/main',
+          ...env,
+          ...overrides,
+        },
+      })
+    if (args[0] !== 'live') return invoke(args)
+    const observationRunId = '99001'
+    const observation = invoke(['observe-live'], { GITHUB_RUN_ID: observationRunId, GITHUB_RUN_ATTEMPT: '1' })
+    expect(observation.status, observation.stderr).toBe(0)
+    const fx = JSON.parse(readFileSync(fixturePath, 'utf8'))
+    const observationRoute = 'workflows/cd-deploy.yml/runs?branch='
+    fx.routes = fx.routes.filter(([key]: [string]) => key !== observationRoute)
+    fx.routes.unshift([observationRoute, { total_count: 1, workflow_runs: [{ id: Number(observationRunId) }] }])
+    fx.artifacts[`${observationRunId}:c00-live-observation`] = {
+      from: path.join(dir, 'c00-live-observation.json'),
+      as: 'c00-live-observation.json',
+    }
+    writeFileSync(fixturePath, JSON.stringify(fx))
+    const verdict = invoke(args)
+    return { ...verdict, stdout: observation.stdout + verdict.stdout }
   }
+
   const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z')
 
   // One quiet slot: A is on main since before the slot, D2 confirmed A before it, and the slot's D2 run skipped.
@@ -2171,4 +2193,38 @@ describe('summaryLines: one bullet per state, safe for the job summary (RC-148)'
     expect(lines[4]).toBe(`- ${'x'.repeat(400)}`)
     expect(watch.summaryLines(['z'])).toBe('- z\n')
   })
+})
+
+describe('hosted C00 observations', () => {
+  const now = Date.parse('2027-01-02T08:00:00Z')
+  const observedAt = now - 60_000
+  const deployed = { state: 'known', sha: B, confirmedAt: now - 120_000 }
+  const isAncestor = async (sha: string) => sha === A
+
+  it('refuses missing and stale observations', () => {
+    expect(liveObservationError(null, now)).toMatch(/no C00 observation/)
+    const stale = liveEvidence({ body: { ok: true, revision: A }, observedMs: now - 13 * 3600_000 })
+    expect(liveObservationError(stale, now)).toMatch(/stale/)
+  })
+
+  it('fails an unhealthy observation and detects a healthy behind revision', async () => {
+    expect((await liveVerdict({ body: { ok: false }, deployed, isAncestor, observedAt })).ok).toBe(false)
+    expect((await liveVerdict({ body: { ok: true, revision: A }, deployed, isAncestor, observedAt })).reason).toMatch(
+      /is behind/,
+    )
+  })
+
+  it('does not compare an observation taken before D2 confirmed', async () => {
+    const body = { ok: true, revision: A }
+    expect((await liveVerdict({ body, deployed, isAncestor, observedAt: now - 180_000 })).ok).toBe(true)
+    expect(liveObservationError(liveEvidence({ body, observedMs: observedAt }), now)).toBeNull()
+  })
+})
+
+it('ignores an unfinished D2 run only after the observation is the sole remaining job', () => {
+  const evidence = { name: 'evidence', status: 'completed' }
+  const observation = { name: 'observe-live', status: 'queued' }
+  expect(onlyLiveObservationPending([evidence, observation])).toBe(true)
+  expect(onlyLiveObservationPending([observation])).toBe(false)
+  expect(onlyLiveObservationPending([evidence, observation, { name: 'rollback', status: 'in_progress' }])).toBe(false)
 })

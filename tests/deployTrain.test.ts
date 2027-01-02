@@ -1204,7 +1204,14 @@ describe('decideRun: busy check across CD deploy and CD lift (CHE-9955)', () => 
   it('an older CD deploy run with mode lift, queued or running, is busy too', async () => {
     for (const status of ['queued', 'in_progress']) {
       const lift = { id: 950, status, run_attempt: 1, display_title: 'CD deploy' }
-      const r = await decideRun(train({ ghApi: api({}, undefined, [lift]) }))
+      const readRuns = api({}, undefined, [lift])
+      const ghApi = async (path: string) => {
+        if (status === 'in_progress' && path === `repos/${REPO}/actions/runs/950/attempts/1/jobs?per_page=100`) {
+          return { total_count: 1, jobs: [{ name: 'lift', status }] }
+        }
+        return readRuns(path)
+      }
+      const r = await decideRun(train({ ghApi }))
       expect(r).toMatchObject({ go: false, skip: true, skipReason: 'busy' })
     }
   })

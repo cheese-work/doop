@@ -18,14 +18,22 @@ describe('cd-live-revision.yml (C-7.2)', () => {
     expect(noComments(live)).not.toMatch(/workflow_dispatch|pull_request|push:|merge_group/)
   })
 
-  it('runs on the tailnet gate runner cheese-x99-gate, never the deploy runner', () => {
-    expect(live).toContain('cheese-x99-gate')
-    expect(live).not.toMatch(/cheese-c00-deploy/)
-  })
-
-  it('reads the C00 host from a repo variable and checks the live revision with the script', () => {
-    expect(live).toMatch(/DOOP_C00_HOST: \$\{\{ vars\.DOOP_C00_HOST \}\}/)
+  it('runs hosted and compares an artifact produced by the read-only C00 job', () => {
+    expect(watch).toContain('runs-on: ubuntu-latest')
+    expect(live).not.toMatch(/cheese-c00-deploy|DOOP_C00_HOST/)
     expect(live).toContain('node scripts/cd-watch.mjs live')
+    const d2 = read('.github/workflows/cd-deploy.yml')
+    const observe = d2.split('\n  observe-live:')[1] ?? ''
+    expect(observe).toContain('needs: evidence')
+    expect(observe).toContain('continue-on-error: true')
+    expect(observe).toContain('runs-on: [self-hosted, cheese-c00-deploy]')
+    expect(observe).toContain('github.event.workflow_run.head_repository.full_name == github.repository')
+    expect(observe).toContain('github.event.repository.default_branch')
+    expect(observe).toContain('ref: ${{ github.sha }}')
+    expect(observe).toContain('DOOP_C00_HOST: ${{ vars.DOOP_C00_HOST }}')
+    expect(observe).toContain('name: c00-live-observation')
+    expect(observe).not.toMatch(/secrets\.|: write\b/)
+    expect(d2).not.toMatch(/needs:.*observe-live/)
   })
 
   it('holds a full clone, so the live SHA can be placed against the last deployed SHA', () => {
@@ -52,7 +60,7 @@ describe('cd-live-revision.yml (C-7.2)', () => {
 
 describe('D2 records each confirmed deploy durably (the last successful D2 SHA outlives artifacts and skipped runs)', () => {
   const d2 = read('.github/workflows/cd-deploy.yml')
-  const evidence = d2.split('\n  evidence:')[1]?.split('\n  record-live:')[0] ?? ''
+  const evidence = d2.split('\n  evidence:')[1]?.split('\n  observe-live:')[0] ?? ''
 
   it('the evidence job writes the deployment record with the workflow token, hosted, after the evidence', () => {
     expect(evidence).toMatch(/permissions:\s*\n\s*contents: read\s*\n\s*deployments: write/)
@@ -62,7 +70,7 @@ describe('D2 records each confirmed deploy durably (the last successful D2 SHA o
     expect(evidence).toMatch(/runs-on: ubuntu-latest/)
   })
 
-  it('publishes on a GitHub-hosted runner using the X99 observation (RC-732)', () => {
+  it('publishes on a GitHub-hosted runner using the C00 observation (RC-732)', () => {
     expect(publication).toContain('needs: live-revision')
     expect(publication).toContain('runs-on: ubuntu-latest')
     expect(publication).toMatch(/^ {4}if: .*vars\.CD_RECORD_LIVE == 'true'/m)
