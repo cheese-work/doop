@@ -9,7 +9,7 @@ describe.skipIf(!findBrowserPath())('Figma toolbar', { timeout: 30_000 }, () => 
   it('opens the inline panel on the new canvas route from Home', async () => {
     const page = await pages.open()
     await page.evaluateOnNewDocument(() => localStorage.setItem('doop:onboarding', '{"dismissed":true}'))
-    await prepareCanvasPage(page)
+    await prepareCanvasPage(page, { '/api/canvases/c/figma/jobs': null })
     await showCanvasPage(
       page,
       [canvasFrame({ id: 'fixture', name: 'Fixture', x: 0, y: 0, width: 320, height: 480 })],
@@ -38,7 +38,7 @@ describe.skipIf(!findBrowserPath())('Figma toolbar', { timeout: 30_000 }, () => 
         body: JSON.stringify({ error: 'Sample recovery instructions.', recovery }),
       })
     })
-    await prepareCanvasPage(page)
+    await prepareCanvasPage(page, { '/api/canvases/c/figma/jobs': null })
     await showCanvasPage(
       page,
       [canvasFrame({ id: 'fixture', name: 'Fixture', x: 0, y: 0, width: 320, height: 480 })],
