@@ -2495,9 +2495,9 @@ export function buildMcpServer(
       )
       if (!published.ok) return err(published.error)
       const actor = actorFrom(agent_name)
+      const names = mountNames(built.mountUrl)
       let frame: Frame | undefined
       if (frameId === undefined) {
-        const names = mountNames(built.mountUrl)
         const current = await store.loadPages(canvasId, names ? 'all' : [])
         if (!current) return noCanvas(canvasId)
         const requested = pageId ?? defaultWritePageId(current)
@@ -2544,6 +2544,11 @@ export function buildMcpServer(
       } else {
         const current = store.getFrame(frameId)
         if (!current || current.canvasId !== canvasId) return err(`no frame ${frameId} on canvas ${canvasId}`)
+        const destination = canvasPages(canvas).find((page) => page.id === (pageId ?? current.pageId))
+        const source = destination?.mount
+        if (source && names && !samePageMount(source, names)) {
+          return err(`This page records ${source.app} / ${source.branch}. Use its source or choose another page.`)
+        }
         try {
           const moved = updateFrameMeta(canvas, frameId, { name: title, pageId, x, y, width, height }, actor)
           if (!moved.ok) return err(moved.error)

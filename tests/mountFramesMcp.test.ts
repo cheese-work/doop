@@ -686,6 +686,40 @@ describe('switch_mount_branch (RC-619)', () => {
     }
   })
 
+  it.each(['repoint', 'move'] as const)(
+    'refuses a frameId %s that conflicts with the page source',
+    async (operation) => {
+      const { client, close, id } = await setup()
+      try {
+        const canvasId = 'c1'
+        const added = await call(client, 'upsert_mount_frame', {
+          canvasId,
+          pageId: 'p1',
+          title: 'Next cart',
+          mountUrl: NEXT,
+          screen: 'Cart',
+        })
+        expect(added.isError).toBe(false)
+        const branchFrame = added.parsed.frame as { id: string; pageId: string }
+        const target = operation === 'move' ? { frameId: id, pageId: branchFrame.pageId } : { frameId: branchFrame.id }
+        const update = { canvasId, ...target, title: 'Updated home', x: 4000 }
+
+        const before = structuredClone(store.getCanvas(canvasId))
+        const refused = await call(client, 'upsert_mount_frame', { ...update, mountUrl: MOUNT, screen: 'Cart' })
+        expect(refused.isError).toBe(true)
+        expect(refused.raw).toContain('shop / next')
+        expect(store.getCanvas(canvasId)).toEqual(before)
+
+        const accepted = await call(client, 'upsert_mount_frame', { ...update, mountUrl: NEXT, screen: 'Home' })
+        expect(accepted.isError).toBe(false)
+        expect(accepted.parsed.frame).toMatchObject({ id: target.frameId, pageId: branchFrame.pageId })
+        expect(detectMountUrl(store.getFrame(target.frameId)!.html)).toBe(`${NEXT}?screen=Home`)
+      } finally {
+        await close()
+      }
+    },
+  )
+
   it('switches the same frame in place and reports the new screens without adding them', async () => {
     const { client, close, id } = await setup()
     try {
