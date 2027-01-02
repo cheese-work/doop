@@ -3,6 +3,7 @@ import { settleForRead } from './propagation.ts'
 import { store } from './store.ts'
 import { detached } from './journal.ts'
 import { runOperation } from './workBudget.ts'
+import { MountHtmlRefusal } from './mountCopy.ts'
 import { WriteRefusedError } from './writeRefusal.ts'
 
 /** The canvases a tool call names: `canvas_id`, and the canvases of
@@ -42,7 +43,7 @@ export async function withArgsCanvases<T>(args: unknown, run: () => T | Promise<
 /** Every tool registered on `server` from here on loads and holds its
  *  canvases. A tool with an input schema is called with (args, extra), one
  *  without with (extra) alone. */
-export function loadToolTargets(server: McpServer): void {
+export function loadToolTargets(server: McpServer, userId?: string): void {
   type Register = typeof server.registerTool
   type Callback = Parameters<Register>[2]
   const register: Register = server.registerTool.bind(server)
@@ -53,6 +54,11 @@ export function loadToolTargets(server: McpServer): void {
         return await (params.length > 1 ? withArgsCanvases(params[0], forward, name) : forward())
       } catch (error) {
         /* thrown out of the operation, which undid the write: the agent hears why */
+        if (error instanceof MountHtmlRefusal)
+          return {
+            content: [{ type: 'text' as const, text: `Error: ${await error.guidance(userId, 'mcp', name)}` }],
+            isError: true,
+          }
         if (error instanceof WriteRefusedError)
           return { content: [{ type: 'text' as const, text: `Error: ${error.message}` }], isError: true }
         throw error

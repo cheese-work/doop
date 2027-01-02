@@ -143,7 +143,7 @@ export function FigmaBar({
     async function refresh() {
       try {
         const result = await req<FigmaJobResult | null>(`${endpoint}/jobs`)
-        if (active) setJob(result)
+        if (active && (result === null || Array.isArray(result.frames))) setJob(result)
       } catch {
         // The next refresh recovers the receipt after reconnecting.
       }

@@ -455,6 +455,14 @@ Viewers watch designs assemble live. Stream with append_frame_html:
   never add your own for those). Another Google Fonts family works with your own <link>.
 - Imported frames: a frame from a GitHub repo or synced from a team's live app has rules of
   its own (get_guide imported-frames).
+
+On a canvas with a mounted app on any page, create a new app screen in Kotlin with a
+\`@Preview\` in the app repository, then push the branch and follow the mounting steps in
+get_guide imported-frames. Doop refuses agent-created HTML frames there, including empty
+frames for streaming. For a notes board or store artwork, pass a short non_screen_reason
+to create_frame, or to import_webpage when adding a reference snapshot. Doop records the
+reason on the frame. Existing HTML frames are editable.
+
 ${FRAME_STYLES}
 - Custom fonts: when get_canvas lists \`fonts\`, the team uploaded them — prefer them. Name the
   family in CSS (font-family: "Family", sans-serif) and nothing more: Doop adds the @font-face
@@ -882,9 +890,15 @@ screen's code.
 - **How to see the change:** the frame shows the published build, so it changes once the
   branch has been built and published again. commit and builtAt say which build you see;
   commitsNotInBuild above 0 means the branch has moved past it.
-- **An HTML copy is not a change to the screen.** set_frame_html or a redrawn frame
-  replaces the mount with a mock-up and leaves the app as it was.
-  A frame named after a mounted screen on the same page is warned as such when written.
+- **New app screens:** write the screen in Kotlin with a \`@Preview\` in the app repository.
+  Commit and push the branch. Follow the build guidance in the tool response. When
+  screen builds are off, ask the app publisher to build and publish the branch to the
+  mount host. When the build is available, use upsert_mount_frame to show the new screen.
+- **HTML on this canvas:** Doop refuses a new agent-created HTML frame when any page
+  holds a mounted screen. For something other than an app screen, such as a notes board
+  or store artwork, supply non_screen_reason to create_frame. Reference snapshots imported
+  with import_webpage also need a reason. Existing HTML frames
+  remain editable. To change a mount, use the app source or the mount tools.
 `,
 }
 

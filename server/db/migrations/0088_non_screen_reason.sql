@@ -1,0 +1,1 @@
+ALTER TABLE "frames" ADD COLUMN "non_screen_reason" text;

@@ -12,8 +12,28 @@
 set -eu
 
 : "${MULTICA_PORT:?set by multica env start}"
-ROOT=$(cd "$(dirname "$0")/.." && pwd)
-DIR="$ROOT/.preview/env-$MULTICA_PORT"
+case "$MULTICA_PORT" in
+  *[!0-9]*) echo "preview: invalid MULTICA_PORT" >&2; exit 1 ;;
+esac
+ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
+PREVIEWS="$ROOT/.preview"
+DIR="$PREVIEWS/env-$MULTICA_PORT"
+
+cleanup() {
+  if [ -L "$PREVIEWS" ]; then
+    echo "preview: refusing to clean through a symlinked .preview directory" >&2
+    return 1
+  fi
+  rm -rf "$DIR"
+}
+
+# Multica runs this hook on TTL expiry and manual stop, before signalling the process group.
+# The EXIT trap below also cleans up build failures and any writes during shutdown.
+case "${1:-start}" in
+  stop) cleanup; exit ;;
+  start) ;;
+  *) echo "usage: $0 [start|stop]" >&2; exit 2 ;;
+esac
 SRC="$DIR/src"
 RUN="$DIR/run"
 PORT_LOCAL="http://localhost:$MULTICA_PORT"
@@ -35,10 +55,10 @@ if [ "$node_major" -lt 26 ]; then
   exit 127
 fi
 
-rm -rf "$DIR"
-mkdir -p "$SRC" "$RUN"
-cleanup() { rm -rf "$DIR"; }
+cleanup
 trap cleanup EXIT
+trap 'exit 1' TERM INT HUP
+mkdir -p "$SRC" "$RUN"
 
 revision=$(git -C "$ROOT" rev-parse HEAD)
 commit_time=$(git -C "$ROOT" show -s --format=%cI "$revision")
@@ -81,6 +101,7 @@ secret=$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).to
 env NODE_ENV=production \
   HOST=127.0.0.1 \
   PORT="$MULTICA_PORT" \
+  SHUTDOWN_LIMIT_MS=5000 \
   DATABASE_URL='' \
   BETTER_AUTH_URL="$public" \
   TRUSTED_ORIGINS="$origins" \
@@ -92,6 +113,6 @@ env NODE_ENV=production \
   VITE_POSTHOG_KEY='' \
   node "$SRC/server/index.ts" &
 server=$!
-# stopping the environment signals the whole process group; wait for the server, then the EXIT trap wipes the data
+# Wait for the server within Multica's 10-second SIGKILL grace period, then run the EXIT trap.
 trap 'kill -TERM "$server" 2>/dev/null || true' TERM INT HUP
 wait "$server" || wait "$server" || true

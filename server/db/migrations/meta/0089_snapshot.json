@@ -1,6 +1,6 @@
 {
-  "id": "e18ed419-5506-420f-81ed-7e7fcb090cba",
-  "prevId": "983b64af-13b7-45b8-b3b4-0be16cedbddb",
+  "id": "2ddfa325-cddd-47be-b9d9-0d5cd5440a17",
+  "prevId": "3d7c7c1c-eaf3-4f3a-bd96-ef4285c24eb4",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3458,6 +3458,12 @@
         },
         "lock_reason": {
           "name": "lock_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "non_screen_reason": {
+          "name": "non_screen_reason",
           "type": "text",
           "primaryKey": false,
           "notNull": false
