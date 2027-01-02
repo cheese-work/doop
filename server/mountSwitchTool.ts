@@ -2,7 +2,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { mountBranches, planMountSwitch } from '../shared/mountSwitch.ts'
-import { pageFrames } from '../shared/pages.ts'
+import { canvasPages, pageFrames } from '../shared/pages.ts'
 import type { Actor, Canvas } from '../shared/types.ts'
 import * as actions from './actions.ts'
 import { env } from './env.ts'
@@ -24,7 +24,7 @@ export function registerMountSwitchTool(
     {
       title: 'Switch a page’s mounted screens to another branch',
       description:
-        "Move every mounted screen of one app on a page to another published branch IN PLACE: same frame ids, positions, sizes, comments and links, no new frames. Use this instead of adding frames or a page per branch. A screen the branch does not have keeps its frame with a message saying so (`missing`); screens only the branch has are listed in `newScreens` and not added. Calling it with the previous branch switches back. A branch that is not built is an error and nothing changes. A build that lists no screens can't report missing or new ones. A page that shows two or more branches of the app is refused unless `mergeBranches`.",
+        "Move every mounted screen of one app on a page to another published branch IN PLACE: same frame ids, positions, sizes, comments and links, no new frames. Available for legacy pages without a recorded source. Use upsert_mount_frame to open or add a branch page. A screen the branch does not have keeps its frame with a message saying so (`missing`); screens only the branch has are listed in `newScreens` and not added. Calling it with the previous branch switches back. A branch that is not built is an error and nothing changes. A build that lists no screens can't report missing or new ones. A page that shows two or more branches of the app is refused unless `mergeBranches`.",
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),
@@ -54,6 +54,8 @@ export function registerMountSwitchTool(
       const published = await verifyMountPublished(probe, target.mountUrl)
       if (!published.ok) return err(`${app} / ${branch} is not built, so nothing was changed. ${published.error}`)
       const page = pageId ?? defaultPageId(canvas)
+      if (canvasPages(canvas).find((entry) => entry.id === page)?.mount)
+        return err('This page has a recorded branch. Use upsert_mount_frame to open or add the target branch page.')
       const frames = page ? pageFrames(canvas, page) : []
       const plan = planMountSwitch(frames, target)
       if (!plan.found) return err(`this page has no mounted screens of ${app}, so there is nothing to switch`)

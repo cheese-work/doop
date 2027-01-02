@@ -2,140 +2,81 @@ import { describe, expect, it } from 'vitest'
 import { mountMarkerHtml } from '../shared/mountApps'
 import { findBrowserPath } from '../server/screenshot'
 import { pagePerTest } from './browser'
-import { canvasFrame, openCanvasPage } from './canvasPageFixture'
+import { canvasFrame, prepareCanvasPage, showCanvasPage } from './canvasPageFixture'
 
 describe.skipIf(!findBrowserPath())('mounted branch navigation', () => {
   const pages = pagePerTest()
 
-  it('keeps the branch choices open while a pointer drag pans the canvas, without switching', async () => {
-    const page = await pages.open()
-    await page.setViewport({ width: 1440, height: 900 })
-    const url = '/api/mounts/apps/shop/main/?screen=Home'
-    const frame = {
-      ...canvasFrame({ id: 'home', name: 'Home', x: 0, y: 0, width: 390, height: 844 }),
-      html: mountMarkerHtml(url),
-    }
-    await openCanvasPage(
-      page,
-      [frame],
-      '',
-      {},
-      {
-        '/api/mounts/apps/index.json': [
-          { app: 'shop', branch: 'main', screens: ['Home'], meta: { sha: 'a'.repeat(40) } },
-          { app: 'shop', branch: 'design', screens: ['Home'], meta: { sha: 'b'.repeat(40) } },
-          { app: 'shop', branch: 'release', screens: ['Home'] },
-          { app: 'shop', branch: 'alerts', screens: ['Home'] },
-        ],
-      },
-    )
-    const trigger = '[data-testid="mount-branch-trigger"]'
-    const design = '[data-testid="mount-branch-option-design"]'
-    const strip = '[data-testid="mount-branch-choices"]'
-    await page.click(trigger)
-    await page.waitForSelector(design, { visible: true })
-    const wide = await page.$eval(strip, (el) => {
-      const bar = el.closest('[data-slot="top-bar"]')!
-      const pill = el.closest('[data-mount-branch-pill]')!
-      const neighbors = bar.querySelector('[data-slot="bar-pill"]')!
-      const selected = getComputedStyle(el.querySelector('[aria-current="true"]')!)
-      return {
-        clipped: el.scrollWidth > el.clientWidth,
-        height: pill.getBoundingClientRect().height,
-        neighborHeight: neighbors.getBoundingClientRect().height,
-        radius: getComputedStyle(pill).borderRadius,
-        neighborRadius: getComputedStyle(neighbors).borderRadius,
-        selectedBackground: selected.backgroundColor,
-        selectedText: selected.color,
-      }
-    })
-    expect(wide.clipped).toBe(false)
-    expect(wide.height).toBe(wide.neighborHeight)
-    expect(wide.radius).toBe(wide.neighborRadius)
-    expect(wide.selectedBackground).toBe('rgb(17, 17, 17)')
-    expect(wide.selectedText).toBe('rgb(255, 255, 255)')
-
-    const start = await page.evaluate(() => window.canvasPageHarness.viewport())
-    await page.mouse.move(800, 475)
-    await page.mouse.down({ button: 'middle' })
-    await page.mouse.move(943, 550, { steps: 8 })
-    await page.mouse.up({ button: 'middle' })
-
-    const end = await page.evaluate(() => window.canvasPageHarness.viewport())
-    expect(end.x - start.x).toBeCloseTo(143)
-    expect(end.y - start.y).toBeCloseTo(75)
-    expect(await page.$(design)).not.toBeNull()
-    expect(await page.evaluate(() => window.canvasPageHarness.frameHtml('home'))).toContain(url)
-
-    await page.keyboard.press('Escape')
-    expect(await page.$(design)).toBeNull()
-    expect(await page.$eval(trigger, (el) => el.getAttribute('aria-expanded'))).toBe('false')
-
-    await page.setViewport({ width: 390, height: 844 })
-    // The open desktop Activity panel becomes a modal sheet on mobile.
-    await page.waitForSelector('[data-slot="sheet-content"][data-state="open"]', { visible: true })
-    await page.keyboard.press('Escape')
-    await page.waitForFunction(
-      () =>
-        !document.querySelector('[data-slot="sheet-content"], [data-slot="sheet-overlay"]') &&
-        getComputedStyle(document.body).pointerEvents !== 'none',
-    )
-    await page.locator(trigger).click()
-    await page.waitForSelector(`${strip}[data-more-end]:not([data-more-start])`)
-    const next = '[data-testid="mount-branch-scroll-next"]'
-    const previous = '[data-testid="mount-branch-scroll-previous"]'
-    expect(await page.$(next)).not.toBeNull()
-    await page.waitForSelector(next, { visible: true })
-    await page.click(next)
-    await page.waitForFunction((selector) => document.querySelector(selector)!.scrollLeft > 0, {}, strip)
-    const bounds = await page.$eval(strip, (el) => {
-      const bar = el.closest('[data-slot="top-bar"]')!
-      const right = bar.lastElementChild!.getBoundingClientRect()
-      el.scrollLeft = el.scrollWidth
-      return { width: el.clientWidth, scroll: el.scrollLeft, rightGap: right.left - el.getBoundingClientRect().right }
-    })
-    expect(bounds.width).toBeGreaterThan(0)
-    expect(bounds.scroll).toBeGreaterThan(0)
-    expect(bounds.rightGap).toBeGreaterThanOrEqual(0)
-    await page.waitForSelector(`${strip}[data-more-start]:not([data-more-end])`)
-    await page.waitForSelector(previous, { visible: true })
-    await page.waitForSelector(next, { hidden: true })
-  })
-
-  it.each([1440, 390])('keeps the full branch beside Undo with no new screens at %d px', async (width) => {
+  it.each([1440, 390])('keeps branch navigation inside Pages at %d px', async (width) => {
     const page = await pages.open()
     await page.setViewport({ width, height: 844 })
-    const source = '/api/mounts/apps/shop/main/?screen=Home'
-    const target = '/api/mounts/apps/shop/design/?screen=Home'
     const frame = {
       ...canvasFrame({ id: 'home', name: 'Home', x: 0, y: 0, width: 390, height: 844 }),
-      html: mountMarkerHtml(source),
+      html: mountMarkerHtml('/api/mounts/apps/sa004/main/?screen=Home'),
     }
-    await openCanvasPage(
-      page,
-      [frame],
-      '',
-      {},
-      {
-        '/api/mounts/apps/index.json': [
-          { app: 'shop', branch: 'main', screens: ['Home'] },
-          { app: 'shop', branch: 'design', screens: ['Home'] },
-        ],
-        '/api/frames/home': { ...frame, html: mountMarkerHtml(target), updatedAt: 1 },
-      },
+    let pageWrites = 0
+    let screenWrites = 0
+    page.on('request', (request) => {
+      if (request.method() === 'PUT' && new URL(request.url()).pathname === '/api/canvases/c/pages') {
+        pageWrites++
+        const { pages } = JSON.parse(request.postData()!)
+        void request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(pages) })
+      }
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/canvases/c/frames') screenWrites++
+    })
+    await prepareCanvasPage(page, {
+      '/api/mounts/apps/index.json': [
+        { app: 'sa004', branch: 'main', screens: ['Home'] },
+        { app: 'sa004', branch: 'release/1.2.1', screens: ['Home'] },
+      ],
+    })
+    const unopened = {
+      ...canvasFrame({ id: 'release-home', name: 'Home', x: 30, y: 20, width: 390, height: 844 }),
+      pageId: 'release',
+      html: '',
+      mountSource: { app: 'sa004', branch: 'release/1.2.1' },
+    }
+    await showCanvasPage(page, [frame, unopened], '', {
+      pages: [
+        { id: 'main', name: 'SA004 / main' },
+        { id: 'release', name: 'Existing release' },
+      ],
+    })
+    const controls = '[data-mount-branch-pill], [data-testid^="mount-branch-"], [data-branch-navigation]'
+    const assertScoped = async () => {
+      const offenders = await page.$$eval(controls, (elements) =>
+        elements.filter((element) => !element.closest('[data-slot="pages-panel"]')).map((element) => element.outerHTML),
+      )
+      expect(offenders).toEqual([])
+    }
+    await assertScoped()
+    await page.evaluate(() => window.canvasPageHarness.connect())
+    if (width === 390) {
+      await page.keyboard.press('Escape')
+      await page.locator('::-p-aria(Canvas actions)').click()
+      await page.locator('::-p-aria(Layers)').click()
+      await page.waitForSelector('[data-slot="sheet-overlay"]', { hidden: true })
+    }
+    await page.locator('[data-slot="pages-panel"] button[aria-label="Add page"]').click()
+    await assertScoped()
+    await page.locator('::-p-aria(Branch page)').click()
+    await page.locator('::-p-aria(release/1.2.1)').click()
+    await page.locator('::-p-aria(Open branch page)').click()
+    await page.waitForSelector('[data-page-id="release"] [aria-current="page"]')
+    expect(pageWrites).toBe(0)
+    expect(screenWrites).toBe(0)
+    await page.locator('[data-slot="pages-panel"] button[aria-label="Add page"]').click()
+    await page.locator('::-p-aria(Custom flow)').click()
+    await page.type('input[aria-label="Page name"]', 'Connection review')
+    await page.locator('::-p-aria(release/1.2.1)').click()
+    await page.locator('::-p-aria(Create flow)').click()
+    await page.waitForFunction(() =>
+      document
+        .querySelector('[data-page-id]:last-child [aria-current="page"]')
+        ?.textContent?.includes('Connection review'),
     )
-    const trigger = '[data-testid="mount-branch-trigger"]'
-    await page.keyboard.press('Escape')
-    await page.locator(trigger).click()
-    await page.locator('[data-testid="mount-branch-option-design"]').click()
-    await page.waitForSelector('[data-testid="mount-branch-result"]', { visible: true })
-    expect(await page.$('[data-testid="mount-branch-add"]')).toBeNull()
-    const label = await page.$eval(`${trigger} > span`, (el) => ({
-      text: el.textContent,
-      scrollWidth: el.scrollWidth,
-      clientWidth: el.clientWidth,
-    }))
-    expect(label.text).toBe('shop / design')
-    expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth)
+    expect(await page.$eval('[data-page-id]:last-child', (row) => row.textContent)).toContain('SA004 / release/1.2.1')
+    expect(await page.evaluate(() => window.canvasPageHarness.frameHtml('home'))).toContain('/sa004/main/')
+    await assertScoped()
   })
 })

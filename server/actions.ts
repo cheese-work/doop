@@ -3553,12 +3553,17 @@ export const setCanvasPages = atomic(function setCanvasPages(
 
 /** Add one page at the end of the canvas, named `name`, with a fresh id; peers
  *  get the page list. Returns the new page and the whole list. */
-export function createCanvasPage(canvasId: string, name: string, actor: Actor) {
+export function createCanvasPage(
+  canvasId: string,
+  name: string,
+  actor: Actor,
+  mount?: import('../shared/types.ts').PageMount,
+) {
   const canvas = store.canvases.get(canvasId)
   if (!canvas) return undefined
   const pages = canvasPages(canvas)
   if (pages.length >= MAX_PAGES) throw new PageLimitError()
-  const page = { id: nanoid(10), name }
+  const page = { id: nanoid(10), name, ...(mount ? { mount } : {}) }
   return { page, pages: setCanvasPages(canvasId, [...pages, page], actor) }
 }
 

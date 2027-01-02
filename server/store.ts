@@ -1222,6 +1222,7 @@ class Store {
       name: copyPageName(source.name, names(pages)),
       ...(start ? { startFrameId: start } : {}),
       ...(source.background ? { background: source.background } : {}),
+      ...(source.mount ? { mount: { ...source.mount, kind: 'flow' as const } } : {}),
     }
     /* links within the page follow the copy; links to other pages stay */
     const frames: Frame[] = sourceFrames.map((frame) => ({
@@ -1309,11 +1310,13 @@ class Store {
         issueSource: _source,
         ledger: _ledger,
         finished: _finished,
+        mount,
         ...page
       }) => {
         const kept = current.find((p) => p.id === page.id)
         return {
           ...page,
+          ...((kept ? kept.mount : mount) ? { mount: kept ? kept.mount : mount } : {}),
           ...(kept?.ledger ? { ledger: true as const } : {}),
           ...(kept?.finished ? { finished: kept.finished } : {}),
           ...(kept?.startFrameId ? { startFrameId: kept.startFrameId } : {}),

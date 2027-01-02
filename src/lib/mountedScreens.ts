@@ -127,11 +127,11 @@ export async function insertMountedScreens(
   app: MountedApp,
   screens: string[],
   preset?: MountScreenPreset,
+  pageId = useStore.getState().activePageId ?? undefined,
 ): Promise<Frame[]> {
   const inputs = (screens.length ? screens : [undefined]).map((screen) =>
     mountedScreenFrameInput(app, { screen, preset }),
   )
-  const pageId = useStore.getState().activePageId ?? undefined
   const positions = mountedScreenPositions(inputs.length, inputs[0]!, pageId)
   const created: Frame[] = []
   for (const [i, input] of inputs.entries()) {
@@ -146,7 +146,7 @@ export async function insertMountedScreens(
   }
   const now = useStore.getState()
   const [first] = created
-  if (first && now.canvas?.id === canvasId) {
+  if (first && now.canvas?.id === canvasId && now.activePageId === (pageId ?? null)) {
     recordCreates(created)
     now.selectMany(created.map((f) => f.id))
     if (created.length > 1) now.requestFlyTo(first.id)

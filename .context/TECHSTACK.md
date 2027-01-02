@@ -145,14 +145,10 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   An HTML frame named after a mounted screen on its page (RC-639, `server/mountCopy.ts`) is still written by
   `create_frame`, `set_frame_html`, `append_frame_html` and `edit_frame_html`, with a warning that names the next step;
   a missing browser picture instead asks only for an editor visit to the canvas (RC-640). Tests: `mountCopyWarningMcp.test.ts`.
-  Switching branch (RC-619, `shared/mountSwitch.ts`, MCP `switch_mount_branch`) rewrites one app's frames on a page in
-  place: ids, geometry and comments stay, a default name follows the branch, a screen the target build does not list
-  becomes a plain message (`<meta name="doop-missing-screen">`, not a mount) that switching back restores, and new
-  screens are reported, never added. A page showing two branches of the app is not merged into one without
-  `mergeBranches`; the browser confirms such a switch inline in the top bar or the insert list,
-  and offered screens that cannot be created stay offered with an error. So
-  `upsert_mount_frame` will not add a second branch of an app already on the page
-  unless `allowSecondBranch`. Tests: `mountSwitch.test.ts`.
+  Pages is the branch navigation surface. A branch page keeps its app and branch, and a custom flow carries its source.
+  Unopened legacy pages infer the source from mounted frame metadata. `upsert_mount_frame` routes cross-branch inserts
+  to a matching page or appends one. It refuses the old `allowSecondBranch` option. The legacy
+  `switch_mount_branch` tool keeps frame anchors and refuses pages with a recorded source.
   `shared/mountApps.ts` owns the marker (`<meta name="doop-extension-mount" content="/api/mounts/…">`, which is
   what `detectMountUrl` reads), the index parser and `isSafeMountPath`: a mount url must be a same-origin `/api/mounts/`
   path, so an external host, `javascript:`, quotes, markup and `..` are refused. Tests: `mountApps.test.ts`,
