@@ -81,6 +81,7 @@ import { htmlLoaded } from './frameHtml.ts'
 import { sameAtRest, storesCompactly } from './frameRest.ts'
 import { withHostedIcons } from './iconProxy.ts'
 import { EMBEDDED_MIN_LENGTH } from './inlineData.ts'
+import { refuseSecondMountVariant } from './mountFrames.ts'
 import { WriteRefusedError } from './writeRefusal.ts'
 import {
   MAX_TOKENS,
@@ -3615,6 +3616,15 @@ export const createFrame = atomic(function createFrame(
     })
     input = { ...input, html: prepared.html }
   }
+  const canvas = store.getCanvas(canvasId)
+  const pageId = input.pageId ?? (canvas && defaultWritePageId(canvas))
+  if (actor.kind === 'agent' && canvas && pageId && input.html) {
+    refuseSecondMountVariant(pageFrames(canvas, pageId), {
+      html: input.html,
+      width: input.width ?? 640,
+      height: input.height ?? 480,
+    })
+  }
   let moved = false
   if (actor.kind === 'agent') ({ input, moved } = clearOfOverlap(canvasId, input))
   const frame = store.createFrame(writeContextFor(actor, userId), canvasId, input, actor.name, origin)
@@ -3680,6 +3690,8 @@ const updateFrameWrite = atomic(function updateFrame(
     expectedUpdatedAt?: number
     /** Server-generated placeholder for a screen absent from a published branch. */
     mountSwitchPlaceholder?: boolean
+    /** Branch switching repoints the existing layout as a whole. */
+    switchingMountBranch?: boolean
     /** the signed-in account id (session routes only); an unlock needs it, a display name proves nothing */
     userId?: string
   } = {},
@@ -3702,6 +3714,17 @@ const updateFrameWrite = atomic(function updateFrame(
       throw new MountHtmlRefusal(before, false)
     patch = { ...patch, html: prepared.html }
     changedComponents = prepared.changed
+  }
+  const canvas = store.getCanvas(before.canvasId)
+  if (actor.kind === 'agent' && canvas && !opts.switchingMountBranch) {
+    const from = framePageId(canvas, before)
+    const to = patch.pageId ?? from
+    const html = patch.html ?? before.html
+    const width = patch.width ?? before.width
+    const height = patch.height ?? before.height
+    if (to !== from || html !== before.html || width !== before.width || height !== before.height) {
+      refuseSecondMountVariant(pageFrames(canvas, to), { id: before.id, html, width, height })
+    }
   }
   const prevName = before.name
   const prevHidden = !!before.hidden

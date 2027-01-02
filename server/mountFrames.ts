@@ -6,6 +6,7 @@
  */
 import {
   MOUNT_PATH_PREFIX,
+  detectMountUrl,
   isSafeMountPath,
   mountMarkerHtml,
   mountUrlWithScreen,
@@ -15,6 +16,11 @@ import {
   withBuildScreens,
   type MountedApp,
 } from '../shared/mountApps.ts'
+
+import { mountRef } from '../shared/mountSwitch.ts'
+import { parseMountViews } from '../shared/mountViews.ts'
+import type { Frame } from '../shared/types.ts'
+import { WriteRefusedError } from './writeRefusal.ts'
 
 /** A phone viewport, the default for a mounted screen. */
 export const MOUNT_FRAME_DEFAULT_SIZE = { width: 390, height: 844 } as const
@@ -98,6 +104,68 @@ function screenOf(mountUrl: string): string | undefined {
     }
   }
   return undefined
+}
+
+/** Legacy builds register a locale as a suffix on the state name (for example Cart_de). */
+function legacyBase(screen: string): string {
+  return screen.replace(/_[a-z]{2}(?:-[a-z0-9]{2,8})*$/, '')
+}
+
+function mountIdentity(url: string) {
+  const parsed = new URL(url, 'http://doop.invalid')
+  return {
+    path: decodeURIComponent(parsed.pathname).replace(/\/$/, ''),
+    screen: parsed.searchParams.get('screen')?.trim() ?? '',
+    view: parsed.searchParams.get('view'),
+  }
+}
+
+function frameMount(html: string) {
+  const url = detectMountUrl(html) ?? mountRef(html)?.url
+  return isSafeMountPath(url) ? mountIdentity(url) : undefined
+}
+
+export function refuseSecondMountVariant(
+  frames: Frame[],
+  target: { id?: string; html: string; width: number; height: number },
+) {
+  const wanted = frameMount(target.html)
+  if (!wanted) return
+  const other = frames.find((frame) => {
+    if (frame.id === target.id) return false
+    const mounted = frameMount(frame.html)
+    return (
+      mounted?.path === wanted.path &&
+      legacyBase(mounted.screen) === legacyBase(wanted.screen) &&
+      (mounted.screen !== wanted.screen ||
+        mounted.view !== wanted.view ||
+        frame.width !== target.width ||
+        frame.height !== target.height)
+    )
+  })
+  if (other) {
+    throw new WriteRefusedError(
+      `Frame “${other.name}” (${other.id}) already shows this screen state. Use the Preview variants menu to change size or language.`,
+    )
+  }
+}
+
+export function mountCoverage(frames: Frame[], url: string, build: PublishedMount) {
+  const wanted = mountIdentity(url)
+  const shown = frames.flatMap((frame) => {
+    const mounted = frameMount(frame.html)
+    return mounted?.path === wanted.path ? [mounted.screen] : []
+  })
+  const buildScreens = new Set(build.screens)
+  const stateOf = (screen: string) => (buildScreens.has(legacyBase(screen)) ? legacyBase(screen) : screen)
+  const shownStates = new Set(shown.map(stateOf))
+  const statesWithoutFrames = [...new Set(build.screens.map(stateOf))].filter((state) => !shownStates.has(state))
+  const variantsWithoutFrames = statesWithoutFrames.map((screen) => ({ screen, views: build.views }))
+  // A legacy preview is individually registered and cannot be switched to in the page menu.
+  const legacyVariantsWithoutFrames = build.screens.filter(
+    (screen) => stateOf(screen) !== screen && !shown.includes(screen),
+  )
+  return { statesWithoutFrames, views: build.views, variantsWithoutFrames, legacyVariantsWithoutFrames }
 }
 
 /**
@@ -198,10 +266,12 @@ async function publishedSummary(options: ProbeOptions): Promise<string> {
  * is not published (404), an upstream that cannot be reached or one that is not configured is an error that names
  * what is published, so the canvas never gets a frame that shows `{"error":"not_found"}`.
  */
+type PublishedMount = { screens: string[]; views: string[] }
+
 export async function verifyMountPublished(
   options: ProbeOptions,
   mountUrl: string,
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<({ ok: true } & PublishedMount) | { ok: false; error: string }> {
   const upstream = options.upstreamUrl?.trim()
   const path = mountUrl.split(/[?#]/, 1)[0]
   if (!upstream) {
@@ -243,5 +313,6 @@ export async function verifyMountPublished(
       error: `${path} has no screen "${screen}"${near ? ` (did you mean "${near}"?)` : ''}, so no frame was written. Its screens: ${screens.join(', ')}. ${await publishedSummary(options)}`,
     }
   }
-  return { ok: true }
+  const views = parseMountViews((body as { views?: unknown } | undefined)?.views).map((view) => view.id)
+  return { ok: true, screens, views }
 }

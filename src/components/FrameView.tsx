@@ -3197,13 +3197,15 @@ export const FrameView = memo(function FrameView({
             {unavailableView ? (
               <div
                 data-mount-view-missing={pageView.loading ? undefined : pageView.requested}
-                className="grid size-full place-items-center bg-sub p-4 text-center text-caption text-ink-soft"
+                className="grid size-full place-items-center overflow-hidden bg-sub text-center text-label text-ink"
               >
-                {pageView.loading
-                  ? 'Checking preview variants…'
-                  : pageView.failed
-                    ? 'Could not check the requested preview variant'
-                    : `Preview variant ${pageView.requested} is missing`}
+                <span className="w-[calc(100%*min(var(--zoom,1),1))] break-words px-1 [transform:scale(max(1,calc(1/var(--zoom,1))))]">
+                  {pageView.loading
+                    ? 'Checking preview variants…'
+                    : pageView.failed
+                      ? 'Could not check the requested preview variant'
+                      : `Preview variant ${pageView.requested} is missing`}
+                </span>
               </div>
             ) : mountUrl ? (
               <div

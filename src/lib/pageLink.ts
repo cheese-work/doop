@@ -2,8 +2,8 @@ import { defaultPageId, framePageId, openingPageId, type LinkedCanvas } from '..
 
 export { defaultPageId, openingPageId }
 
-/** A mounted view in a page link names its width in dp, locale, and optional text size percent. */
-export const MOUNT_VIEW = /^[1-9]\d{2,3}\.[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,3}(?:\.(?:[5-9]\d|[12]\d{2}|300))?$/i
+export { MOUNT_VIEW } from '../../shared/mountViews'
+import { MOUNT_VIEW } from '../../shared/mountViews'
 
 /** A page link is `/c/<canvas>?page=<page>`. It always names its page, the
  *  default one too, so it keeps meaning that page when the default moves. */

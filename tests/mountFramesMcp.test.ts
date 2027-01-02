@@ -277,6 +277,45 @@ describe('upsert_mount_frame', () => {
     }
   })
 
+  it('guards inserts and cross-page moves and reports coverage for the published build', async () => {
+    routes['/apps/shop/design-cart/meta.json'] = {
+      status: 200,
+      body: { screens: ['Cart', 'Cart_de', 'CartEmpty'], views: ['411.en', '320.de'] },
+    }
+    const { client, close } = await connect()
+    const insert = (screen: string, pageId: string, extra = {}) =>
+      call(client, 'upsert_mount_frame', { canvasId: 'c1', pageId, title: screen, mountUrl: MOUNT, screen, ...extra })
+    try {
+      const first = await insert('Cart', 'p1')
+      expect(first.isError).toBe(false)
+      const small = await insert('Cart', 'p1', { width: 320, mountUrl: MOUNT + '?view=320.de' })
+      expect(small.isError).toBe(true)
+      expect(small.raw).toContain('Preview variants')
+      const german = await insert('Cart_de', 'p1')
+      expect(german.isError).toBe(true)
+      expect(german.raw).toContain('Preview variants')
+
+      const other = await insert('Cart_de', 'p2')
+      expect(other.isError).toBe(false)
+      const otherFrame = store.getCanvas('c1')!.frames.find((f) => f.pageId === 'p2')!
+      const moved = await call(client, 'update_frame', { frame_id: otherFrame.id, pageId: 'p1', x: 1500 })
+      expect(moved.isError).toBe(true)
+      expect(moved.raw).toContain('Preview variants')
+      expect(store.getFrame(otherFrame.id)?.pageId).toBe('p2')
+
+      const inventory = await call(client, 'list_mounted_apps', { canvasId: 'c1', pageId: 'p1', mountUrl: MOUNT })
+      expect(inventory.parsed).toMatchObject({
+        coverage: {
+          statesWithoutFrames: ['CartEmpty'],
+          views: ['411.en', '320.de'],
+          variantsWithoutFrames: [{ screen: 'CartEmpty', views: ['411.en', '320.de'] }],
+        },
+      })
+    } finally {
+      await close()
+    }
+  })
+
   it('works with only { canvasId, title, mountUrl }', async () => {
     const { client, close } = await connect()
     try {
