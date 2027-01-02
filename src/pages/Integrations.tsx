@@ -6,6 +6,7 @@ import { posthog } from '../lib/posthog'
 import { connectIntegration } from '../lib/integrationConnect'
 import { MetaTile } from '../components/AutomateShell'
 import { AppRail, railLayout } from '../components/AppRail'
+import { FigmaCard } from '../integrations/figma'
 import { clientIntegrations } from '../integrations'
 import { DisconnectButton, IntegrationCard } from '../integrations/ui'
 import { Button } from '../components/ui/button'
@@ -151,6 +152,7 @@ export function Integrations() {
                   />
                 ))}
 
+                <FigmaCard status={status} setStatus={setStatus} />
                 <IntegrationCard
                   tile={<MetaTile size={36} />}
                   name="Meta Ads"
