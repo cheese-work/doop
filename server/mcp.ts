@@ -2632,7 +2632,7 @@ export function buildMcpServer(
         let destination = canvasPages(writable).find((page) => page.id === destinationId)
         if (names && destination && !destination.mount) {
           await store.loadPages(canvasId, [destinationId])
-          const refreshed = canvasFor(canvasId, 'edit')
+          const refreshed = await canvasFor(canvasId, 'edit')
           if (!refreshed) return noCanvas(canvasId)
           const latest = store.getFrame(frameId)
           if (!latest || latest.canvasId !== canvasId) return noFrame(frameId)

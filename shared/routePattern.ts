@@ -170,6 +170,8 @@ const ROUTES = [
   '/api/integrations/:id/complete',
   '/api/integrations/:id/start',
   '/api/integrations/canva',
+  '/api/integrations/figma',
+  '/api/integrations/figma/token',
   '/api/integrations/linear',
   '/api/integrations/linear/teams',
   '/api/integrations/linear/token',
