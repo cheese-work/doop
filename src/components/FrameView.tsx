@@ -9,7 +9,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react'
-import { MountPageViewContext, mountUrlWithPageView, viewSource } from '../lib/mountPageView'
+import { MountPageViewContext, mountUrlWithPageView, mountViewFit, viewSource } from '../lib/mountPageView'
 import { cancelHoverRest, dropHoverWake, restOnMount } from '../lib/mountWake'
 import { createPortal, flushSync } from 'react-dom'
 import type { CommentAnnotation, ElementComment, Frame, SourceRef } from '../../shared/types'
@@ -46,7 +46,7 @@ import {
 } from '../lib/frameBridge'
 import type { FrameRequests, RuntimePortMessage } from '../frame-runtime/protocol'
 import { api } from '../lib/api'
-import { mountCommentHit } from '../lib/mountComment'
+import { mountCommentHit, scaleMountBounds, scaleMountNodes } from '../lib/mountComment'
 import { commentPayload } from '../lib/commentPayload'
 import { resolveFrameLink } from '../lib/elementLink'
 import { sendWs } from '../lib/ws'
@@ -584,6 +584,7 @@ export const FrameView = memo(function FrameView({
   const pageView = useContext(MountPageViewContext)
   const appliesView = !offPage && !!baseMountUrl && !!pageView?.source && viewSource(baseMountUrl) === pageView.source
   const variant = appliesView ? pageView.selected : undefined
+  const mountFit = mountViewFit(frame.width, variant?.width)
   const unavailableView = appliesView && !!pageView.requested && !variant
   const mountUrl = unavailableView
     ? null
@@ -1783,6 +1784,7 @@ export const FrameView = memo(function FrameView({
   } | null {
     const nodes = useStore.getState().mountFrames[frame.id]?.nodes
     if (!nodes?.length) return null
+    const mountPoint = { x: at.x / mountFit, y: at.y / mountFit }
     let best: { node: (typeof nodes)[number]; area: number; depth: number } | null = null
     const walk = (list: typeof nodes, depth: number) => {
       for (const n of list) {
@@ -1791,10 +1793,10 @@ export const FrameView = memo(function FrameView({
           b &&
           b.width > 0 &&
           b.height > 0 &&
-          at.x >= b.x &&
-          at.x <= b.x + b.width &&
-          at.y >= b.y &&
-          at.y <= b.y + b.height
+          mountPoint.x >= b.x &&
+          mountPoint.x <= b.x + b.width &&
+          mountPoint.y >= b.y &&
+          mountPoint.y <= b.y + b.height
         ) {
           const area = b.width * b.height
           if (!best || depth > best.depth || (depth === best.depth && area < best.area)) {
@@ -1807,7 +1809,6 @@ export const FrameView = memo(function FrameView({
     walk(nodes, 0)
     if (!best) return null
     const { node } = best as { node: (typeof nodes)[number]; area: number; depth: number }
-    const b = node.bounds
     return {
       nodeId: node.id,
       node,
@@ -1816,7 +1817,7 @@ export const FrameView = memo(function FrameView({
         tag: node.name || node.kind || 'Layer',
         text: '',
         snippet: node.sourceRef || node.name,
-        rect: { x: b.x, y: b.y, width: b.width, height: b.height },
+        rect: scaleMountBounds(node.bounds, mountFit),
         point: at,
         sizable: false,
       },
@@ -1864,7 +1865,12 @@ export const FrameView = memo(function FrameView({
               const st = useStore.getState()
               if (!latest || (st.tool === 'hand' && !st.panMode)) return
               hoverLast.current = Date.now()
-              sendToMount(frame.id, { type: 'host:hitTest', x: latest.x, y: latest.y, mode: 'hover' })
+              sendToMount(frame.id, {
+                type: 'host:hitTest',
+                x: latest.x / mountFit,
+                y: latest.y / mountFit,
+                mode: 'hover',
+              })
             },
             30 - (now - hoverLast.current),
           )
@@ -1873,7 +1879,7 @@ export const FrameView = memo(function FrameView({
       if (mountHoverTimer.current) clearTimeout(mountHoverTimer.current)
       mountHoverTimer.current = null
       hoverLast.current = now
-      sendToMount(frame.id, { type: 'host:hitTest', x: at.x, y: at.y, mode: 'hover' })
+      sendToMount(frame.id, { type: 'host:hitTest', x: at.x / mountFit, y: at.y / mountFit, mode: 'hover' })
       return
     }
     if (externalFrame) {
@@ -2040,7 +2046,8 @@ export const FrameView = memo(function FrameView({
      it. The frame's HTML is never touched. */
   function beginMountAnnotation(gesture: AnnotationGesture) {
     if (!mountUrl || !canComment) return
-    const draft = resolveAnnotation(gesture, useStore.getState().mountFrames[frame.id]?.nodes ?? [], frame)
+    const nodes = scaleMountNodes(useStore.getState().mountFrames[frame.id]?.nodes ?? [], mountFit)
+    const draft = resolveAnnotation(gesture, nodes, frame)
     const a = draft.annotation
     const sourceRef = draft.sourceRef
     closeElementPopovers()
@@ -2087,9 +2094,14 @@ export const FrameView = memo(function FrameView({
         }
         if (s.tool !== 'comment' || prev.tool === 'comment' || !s.selectedIds.includes(frame.id)) return
         const node = s.mountFrames[frame.id]?.selectedNode
-        if (node) beginGuarded.current({ kind: 'layer', at: { x: node.bounds.x, y: node.bounds.y }, nodeId: node.id })
+        if (node)
+          beginGuarded.current({
+            kind: 'layer',
+            at: { x: node.bounds.x * mountFit, y: node.bounds.y * mountFit },
+            nodeId: node.id,
+          })
       }),
-    [frame.id],
+    [frame.id, mountFit],
   )
 
   function commentOnFrame() {
@@ -2122,7 +2134,10 @@ export const FrameView = memo(function FrameView({
         /* pin to the deepest layer of the mount's tree under the click, with its Kotlin source location;
            a click on no layer comments on the frame at the point */
         const nodes = useStore.getState().mountFrames[frame.id]?.nodes ?? []
-        setProbe(mountCommentHit(nodes, { x, y }, frame.width, frame.height) ?? frameCommentHit(x, y))
+        setProbe(
+          mountCommentHit(scaleMountNodes(nodes, mountFit), { x, y }, frame.width, frame.height) ??
+            frameCommentHit(x, y),
+        )
         setComposePrefill('')
         setComposing(true)
         return
@@ -2135,7 +2150,7 @@ export const FrameView = memo(function FrameView({
           selectedNode: resolved.node,
         })
       }
-      if (at) sendToMount(frame.id, { type: 'host:hitTest', x: at.x, y: at.y, mode: 'select' })
+      if (at) sendToMount(frame.id, { type: 'host:hitTest', x: at.x / mountFit, y: at.y / mountFit, mode: 'select' })
       if (resolved) {
         setProbe(resolved.hit)
       } else {
@@ -3469,7 +3484,11 @@ export const FrameView = memo(function FrameView({
               covers the surface, where the document starts, so a rect in
               design px lands on the element it measures */}
             <div data-element-furniture="" className="pointer-events-none absolute inset-0">
-              {mountUrl && !comparing && <MountOverlay frameId={frame.id} />}
+              {mountUrl && !comparing && (
+                <div className="absolute inset-0" style={{ zoom: mountFit === 1 ? undefined : mountFit }}>
+                  <MountOverlay frameId={frame.id} />
+                </div>
+              )}
               {frameCommentHover && (
                 <div
                   data-frame-comment-hover=""
@@ -3724,7 +3743,9 @@ export const FrameView = memo(function FrameView({
                     !elementMove.moving &&
                     (() => {
                       /* a mount frame's live selection moves with the mount; the box the probe saw may be stale */
-                      const activeRect = liveMountSelectedBounds ?? anchor.rect
+                      const activeRect = liveMountSelectedBounds
+                        ? scaleMountBounds(liveMountSelectedBounds, mountFit)
+                        : anchor.rect
                       return (
                         <div
                           data-testid="element-action-popup"

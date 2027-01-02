@@ -86,7 +86,7 @@ export function MountPageViewMenu() {
                     (option) => option.locale === reference?.locale && option.textSize === reference.textSize,
                   ) ??
                   options.find((option) => option.locale === reference?.locale) ??
-                  options[0]
+                  (selected ? undefined : options[0])
                 const label = width === 320 ? 'Small phone 320' : `Phone ${width}`
                 return item(label, next?.id)
               })}

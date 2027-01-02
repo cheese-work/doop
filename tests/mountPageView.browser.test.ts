@@ -11,10 +11,21 @@ const mount = `<!doctype html><body><script>
   const screen = params.get('screen')
   const protocol = 'doop-mount/v1'
   document.body.textContent = [screen, locale, innerWidth].join(':')
-  const ready = () => parent.postMessage({ protocol, type: 'mount:ready', screen }, '*')
+  const bounds = { x: 311, y: 100, width: 35, height: 30 }
+  const node = { id: 'cta', name: 'Button', kind: 'button', bounds, sourceRef: 'Home.kt:12' }
+  const box = document.createElement('div')
+  box.style.cssText = 'position:absolute;left:311px;top:100px;width:35px;height:30px;background:red'
+  document.body.append(box)
+  const post = (message) => parent.postMessage({ protocol, ...message }, '*')
+  const ready = () => post({ type: 'mount:ready', screen })
   addEventListener('message', ({ data }) => {
     if (data?.protocol !== protocol) return
     if (data.type === 'host:init') ready()
+    if (data.type === 'host:requestTree') post({ type: 'mount:tree', revision: 1, nodes: [node] })
+    if (data.type === 'host:hitTest' && data.mode === 'hover') {
+      const inside = data.x >= 311 && data.x < 346 && data.y >= 100 && data.y < 130
+      post({ type: 'mount:hover', nodeId: inside ? 'cta' : null, bounds: inside ? bounds : null })
+    }
     if (data.type === 'host:snapshot') {
       const canvas = document.createElement('canvas')
       parent.postMessage({ protocol, type: 'mount:snapshot', reqId: data.reqId, png: canvas.toDataURL(), width: canvas.width, height: canvas.height }, '*')
@@ -25,6 +36,45 @@ const mount = `<!doctype html><body><script>
 
 describe.skipIf(!findBrowserPath())('shared mounted page views', () => {
   const pages = pagePerTest()
+
+  const home = {
+    ...canvasFrame({ id: 'Home', name: 'Home', x: 0, y: 0, width: 360, height: 600 }),
+    html: mountMarkerHtml(`${build}?screen=Home`),
+  }
+
+  it('marks a size missing if it cannot render the current language', async () => {
+    const page = await pages.open()
+    await prepareCanvasPage(
+      page,
+      { [build + 'meta.json']: { views: ['411.de', '411.en', '320.en'] } },
+      { [build]: mount },
+    )
+    await showCanvasPage(page, [home], '?view=411.de')
+    await page.locator('::-p-aria(Preview variants)').click()
+    const row = await page.waitForSelector('::-p-text(Small phone 320)')
+    expect(await row!.evaluate((el) => el.closest('[role="menuitem"]')?.getAttribute('aria-disabled'))).toBe('true')
+    expect(await row!.evaluate((el) => el.closest('[role="menuitem"]')?.textContent)).toContain('Missing')
+    expect(new URL(page.url()).searchParams.get('view')).toBe('411.de')
+  })
+
+  it('aligns the hover and selection overlays with a wider mount', async () => {
+    const page = await pages.open()
+    await page.setViewport({ width: 1440, height: 900 })
+    await prepareCanvasPage(page, { [build + 'meta.json']: { views: ['411.en'] } }, { [build]: mount })
+    await showCanvasPage(page, [home], '?view=411.en')
+    await page.waitForFunction(() => window.canvasPageHarness.mountNodes('Home').length > 0)
+    await page.evaluate(() => window.canvasPageHarness.setViewport(260, 120, 1))
+    const surface = await page.waitForSelector('[data-mount-surface="Home"]')
+    const bounds = (await surface!.boundingBox())!
+    const x = bounds.x + (325 * 360) / 411
+    const y = bounds.y + (110 * 360) / 411
+    await page.mouse.move(x, y)
+    const hover = await page.waitForSelector('[data-testid="mount-hover-outline"]')
+    expect((await hover!.boundingBox())!.x - bounds.x).toBeCloseTo((311 * 360) / 411, 0)
+    await page.mouse.click(x, y)
+    const selected = await page.waitForSelector('[data-testid="mount-selection-box"][data-node-id="cta"]')
+    expect((await selected!.boundingBox())!.x - bounds.x).toBeCloseTo((311 * 360) / 411, 0)
+  })
 
   it.each([1440, 390])('copies and opens the selected size and language at %d px', async (width) => {
     const page = await pages.open()
