@@ -79,6 +79,7 @@ import {
   uncheckedKey,
   unverifyFrame,
 } from './changeChecks.ts'
+import { MountHtmlRefusal } from './mountCopy.ts'
 import { runOperation } from './workBudget.ts'
 import { detached, savepoint } from './journal.ts'
 import { existingStyle, existingStyleBrief } from './existingStyle.ts'
@@ -2082,6 +2083,7 @@ async function runResidentTool(
           y?: number
           pageId?: unknown
           fit_to_content?: unknown
+          non_screen_reason?: string
         }
         const fitAxes = readFitAxes(raw.fit_to_content)
         if (!fitAxes.ok) return fail(fitAxes.error)
@@ -2104,6 +2106,7 @@ async function runResidentTool(
           input: createFrameInput({ ...raw, html, pageId }, runState.placement, canvas),
           actor,
           inline: 'resident',
+          mountPolicy: { via: 'resident', userId: readerOf(runState), reason: raw.non_screen_reason },
           origin: { kind: 'new' },
         })
         if (created && 'inline' in created) return fail(created.inline)
@@ -2493,7 +2496,7 @@ async function runResidentTool(
         return ok(blocks)
       }
       case 'import_webpage': {
-        const raw = block.input as { url?: string; as_reference?: boolean }
+        const raw = block.input as { url?: string; as_reference?: boolean; non_screen_reason?: string }
         const requestedUrl = String(raw.url || '').trim()
         if (!requestedUrl) return fail('url must be a non-empty string')
         if (typeof raw.as_reference !== 'boolean') {
@@ -2514,7 +2517,17 @@ async function runResidentTool(
           )
         }
 
-        const { frame: f } = await createImportedWebpageFrame({ canvasId, url: requestedUrl, actor })
+        const { frame: f } = await createImportedWebpageFrame({
+          canvasId,
+          url: requestedUrl,
+          actor,
+          mountPolicy: {
+            via: 'resident',
+            userId: readerOf(runState),
+            reason: raw.non_screen_reason,
+            tool: 'import_webpage',
+          },
+        })
         if (!f) return fail('canvas not found')
         runState.mutatedFrames.add(f.id)
         if (raw.as_reference) runState.sourceFrames.add(f.id)
@@ -2819,6 +2832,7 @@ async function runResidentTool(
     }
   } catch (e) {
     before.undo()
+    if (e instanceof MountHtmlRefusal) return fail(await e.guidance(readerOf(runState), 'resident', block.name))
     const blocked = websiteAccessErrorMessage(e, 'resident')
     if (blocked) runState.blockedWebsiteAccess = blocked
     return fail(blocked ?? (e instanceof Error ? e.message : 'tool failed'))

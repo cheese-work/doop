@@ -1,3 +1,4 @@
+import { frameMountSource } from '../../shared/mountPages'
 import { CAPTURE_PREFIX, pasteWebCapture } from '../lib/webCapture'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { canEditOpenCanvas, pickedSelectors, roleOf, useStore, type Viewport } from '../lib/store'
@@ -65,7 +66,6 @@ import { ShortcutsSheet } from '../components/ShortcutsSheet'
 import { FindBar, useGoMatches } from '../components/FindBar'
 import { LinkDialog } from '../components/LinkDialog'
 import { FrameHistoryModal } from '../components/FrameHistoryModal'
-import { MountBranchControl } from '../components/MountBranchControl'
 import { MountedScreenPicker } from '../components/MountedScreenPicker'
 import { getIdentity, setName } from '../lib/identity'
 import {
@@ -327,6 +327,11 @@ export function CanvasPage({
   /* ⌘. acts only over the canvas view, outside PresentMode */
   const hideUiActive = canHideUi({ view: 'canvas', presenting: !!presenting })
   const activePageId = useStore((s) => s.activePageId)
+  const mountPages = useMemo(
+    () => !!canvas && (canvas.pages?.some((page) => page.mount) || canvas.frames.some(frameMountSource)),
+    [canvas],
+  )
+
   /* Play starts on the selected frame, or on the page's flow start */
   const playFrom = useMemo(
     () => presentStartFrame(canvas, selectedId, activePageId),
@@ -421,7 +426,7 @@ export function CanvasPage({
   const storeNotice = useStore((s) => s.notice)
   const updateReady = useStore((s) => s.updateReady)
   const limitWall = useStore((s) => s.limitWall)
-  const canvasNotFound = useStore((s) => s.canvasNotFound)
+  const canvasOpenError = useStore((s) => s.canvasOpenError)
 
   /* keep the desktop shell's tab label in step with the live canvas name.
      The store's canvas briefly lags a navigation (the previous page's data
@@ -449,7 +454,7 @@ export function CanvasPage({
       forgetSignInMarks()
       useStore.getState().setCanvas(null)
       useStore.getState().setPresences([])
-      useStore.getState().setCanvasNotFound(false)
+      useStore.getState().setCanvasOpenError(null)
       select(null)
       useStore.getState().setTool('select')
       clearHistory()
@@ -1029,14 +1034,14 @@ export function CanvasPage({
     setShowConnect(true)
   }
 
-  /* the id in the URL isn't a canvas — a typo, a stale link, or one someone
-     just deleted. Say so plainly rather than opening a canvas shell that
-     can't load anything and never will. */
-  if (canvasNotFound) {
+  if (canvasOpenError) {
+    const denied = canvasOpenError === 'access-denied'
     return (
       <AuthScreen>
-        <AuthCard title={t('canvas.notFoundTitle')} align="center">
-          <AuthCardText>{t('canvas.notFoundBody', { id: canvasId })}</AuthCardText>
+        <AuthCard title={t(denied ? 'canvas.accessDeniedTitle' : 'canvas.notFoundTitle')} align="center">
+          <AuthCardText>
+            {denied ? t('canvas.accessDeniedBody') : t('canvas.notFoundBody', { id: canvasId })}
+          </AuthCardText>
           <Button className="self-center" onClick={() => navigate('/')}>
             {t('canvas.backToCanvases')}
           </Button>
@@ -1129,9 +1134,7 @@ export function CanvasPage({
             goOpen && 'md:max-w-[28%] md:flex-none',
           )}
         >
-          <ErrorBoundary>
-            <MountBranchControl canEdit={!readOnly} />
-          </ErrorBoundary>
+          <ErrorBoundary></ErrorBoundary>
           <div
             className={cn(
               'min-w-0 max-sm:hidden not-only:shrink-0 not-only:max-w-[26%] not-only:max-md:hidden',
@@ -1575,7 +1578,15 @@ export function CanvasPage({
               </div>
             </SheetContent>
           </Sheet>
-          <Sheet open={showMobileLayers && !uiHidden} onOpenChange={setShowMobileLayers}>
+          {mountPages && showMobileLayers && !uiHidden && (
+            <div
+              aria-label={t('canvas.layers')}
+              className="absolute inset-x-0 top-[104px] z-30 flex max-h-[48svh] flex-col overflow-auto border-b border-line bg-surface"
+            >
+              <LayersPanel onAddFrame={addFrame} surface="inline" onClose={() => setShowMobileLayers(false)} />
+            </div>
+          )}
+          <Sheet open={!mountPages && showMobileLayers && !uiHidden} onOpenChange={setShowMobileLayers}>
             <SheetContent
               side="bottom"
               showCloseButton={false}

@@ -173,7 +173,7 @@ export interface State {
   /** the join for the current canvasId was refused: no such canvas (deleted,
    *  or the id in the URL was never one) — CanvasPage shows a not-found
    *  screen instead of an unusable, unresponsive canvas UI */
-  canvasNotFound: boolean
+  canvasOpenError: 'not-found' | 'access-denied' | null
   /** a signed-out guest's join was refused (a private canvas, or the owner
    *  turned the link off mid-visit) — App shows the sign-in form instead */
   signInRequired: boolean
@@ -262,7 +262,7 @@ export interface State {
   setPageStale(pageId: string): void
   setConnected(v: boolean): void
   setRoomJoin(v: number): void
-  setCanvasNotFound(v: boolean): void
+  setCanvasOpenError(error: State['canvasOpenError']): void
   setSignInRequired(v: boolean): void
   setUpdateReady(v: boolean): void
   setPresences(list: Presence[]): void
@@ -538,7 +538,7 @@ export const useStore = create<State>((set, get) => ({
   layersCollapseAt: 0,
   connected: false,
   roomJoin: 0,
-  canvasNotFound: false,
+  canvasOpenError: null,
   signInRequired: false,
   updateReady: false,
   notice: null,
@@ -678,7 +678,7 @@ export const useStore = create<State>((set, get) => ({
     }),
   setConnected: (connected) => set({ connected }),
   setRoomJoin: (roomJoin) => set({ roomJoin }),
-  setCanvasNotFound: (canvasNotFound) => set({ canvasNotFound }),
+  setCanvasOpenError: (canvasOpenError) => set({ canvasOpenError }),
   setSignInRequired: (signInRequired) => set({ signInRequired }),
   setUpdateReady: (updateReady) => set({ updateReady }),
   setPresences: (list) =>

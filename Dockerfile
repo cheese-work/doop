@@ -38,8 +38,9 @@ WORKDIR /app
 # frame's own font lacks a glyph: Liberation for the metric-compatible basics,
 # DejaVu for symbols (arrows, geometric shapes, dingbats; without it ✕ □ ⟶ draw
 # as empty boxes and ↗ as an emoji), Noto Color Emoji for emoji.
+# tini is PID 1 (ENTRYPOINT below): it reaps the processes a closed Chromium leaves behind.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends chromium \
+  && apt-get install -y --no-install-recommends chromium tini \
     fonts-liberation fonts-dejavu-core fonts-noto-color-emoji \
   && rm -rf /var/lib/apt/lists/*
 
@@ -73,6 +74,9 @@ ENV DOOP_REVISION=$DOOP_REVISION DOOP_COMMIT_TIME=$DOOP_COMMIT_TIME
 
 EXPOSE 4400
 HEALTHCHECK --interval=30s --timeout=5s CMD node -e "fetch('http://localhost:'+process.env.PORT+'/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+# Node as PID 1 never reaps orphans: every closed Chromium left dead processes until nothing could start, not even
+# the health check above (RC-1342). The base image's own entrypoint still runs, under tini.
+ENTRYPOINT ["/usr/bin/tini", "--", "docker-entrypoint.sh"]
 # Node runs the TypeScript source itself (type stripping); no loader, no wrapper process,
-# so `docker stop` signals the server directly and it flushes its writes before exiting
+# and tini passes on the signal of `docker stop`, so the server flushes its writes before exiting
 CMD ["node", "server/index.ts"]

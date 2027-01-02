@@ -1,0 +1,103 @@
+{
+  "canvas": "TgQKWNP_e3",
+  "version": 1,
+  "snapshot": "Zzrxb2g-Nb",
+  "frames": [
+    {
+      "id": "EzISyGXDjo",
+      "name": "A · Canvas access denied · 1440",
+      "updatedAt": "2026-12-29T14:47:35.970Z",
+      "pageId": "9NYQDgQTVt",
+      "file": "denied-1440.html",
+      "sha256": "85b4be6a89b3c99bb50b9e502aeb675c78320350a713ab00f33e94c55f01734c"
+    },
+    {
+      "id": "TeYeKcM0rT",
+      "name": "A · Canvas access denied · 390",
+      "updatedAt": "2026-12-29T14:47:37.881Z",
+      "pageId": "9NYQDgQTVt",
+      "file": "denied-390.html",
+      "sha256": "fd5bc3a62c39f408d92a1f583e982f7d9dd169e58986768a8cdbeb610a66a5da"
+    },
+    {
+      "id": "O7tO1r2mKF",
+      "name": "Add page · disconnected · 1440",
+      "updatedAt": "2026-12-29T14:45:30.323Z",
+      "pageId": "9NYQDgQTVt",
+      "file": "offline-1440.html",
+      "sha256": "ebc4ef40349b2d82297a878e555e1bfe76a0a911da7a9b2b349ffcbca5c88f11"
+    },
+    {
+      "id": "SHJ42afeBQ",
+      "name": "Add page · disconnected · 390",
+      "updatedAt": "2026-12-29T14:45:33.264Z",
+      "pageId": "9NYQDgQTVt",
+      "file": "offline-390.html",
+      "sha256": "48d73a089f7233bfa46290ec0ebe50c9c2d7497efc737526944ef6dac496a429"
+    },
+    {
+      "id": "sSxbOeSiSv",
+      "name": "Add page · reconnected · 1440",
+      "updatedAt": "2026-12-29T14:45:29.913Z",
+      "pageId": "9NYQDgQTVt",
+      "file": "reconnected-1440.html",
+      "sha256": "a392e69bc82cc5977d3728033ac0d1e4120df151273cabf252de5ee47747b684"
+    },
+    {
+      "id": "GF-X0s3dW7",
+      "name": "Add page · reconnected · 390",
+      "updatedAt": "2026-12-29T14:45:32.453Z",
+      "pageId": "9NYQDgQTVt",
+      "file": "reconnected-390.html",
+      "sha256": "f0f458c22deb091154533ba4e8f79d5dca44571d01f30168e08da5bb5f0bc3f0"
+    },
+    {
+      "id": "xaqKorQTUI",
+      "name": "Add page · page created · 1440",
+      "updatedAt": "2026-12-29T14:45:29.198Z",
+      "pageId": "9NYQDgQTVt",
+      "file": "created-1440.html",
+      "sha256": "1431e9b2ac6462474bb7ee9704acc204104f1f7591189b650ff219001f72fe87"
+    },
+    {
+      "id": "Dg87aLQ7BO",
+      "name": "Add page · page created · 390",
+      "updatedAt": "2026-12-29T14:45:32.071Z",
+      "pageId": "9NYQDgQTVt",
+      "file": "created-390.html",
+      "sha256": "a4a1b4cfb3da7924ec033f9ef81185059a697edf049e87ddbe567b7e6def51db"
+    },
+    {
+      "id": "Nv6dkr-cmF",
+      "name": "A · Canvas access denied · 1440 · doc",
+      "updatedAt": "2026-12-29T14:55:44.242Z",
+      "pageId": "9NYQDgQTVt",
+      "file": "screens/denied.md",
+      "sha256": "0c91e11dae50038d95782831846ddfa20de9cbf325edd760a5a2f7e1803a42a6"
+    },
+    {
+      "id": "ZCInCRpx5M",
+      "name": "Add page · disconnected · 1440 · doc",
+      "updatedAt": "2026-12-29T14:55:44.771Z",
+      "pageId": "9NYQDgQTVt",
+      "file": "screens/offline.md",
+      "sha256": "540882f3eb516cb9b8b99fdb9eabf26b8b5b2316a1429eb866d1afa79e918878"
+    },
+    {
+      "id": "BQfl-fIdVF",
+      "name": "Add page · reconnected · 1440 · doc",
+      "updatedAt": "2026-12-29T14:55:45.962Z",
+      "pageId": "9NYQDgQTVt",
+      "file": "screens/reconnected.md",
+      "sha256": "8ea4d382401b2d2e8a01fc89536ed48f8f27cbe0922aa0f1e3818bee4dc2ae54"
+    },
+    {
+      "id": "u_Ga1tL_RX",
+      "name": "Add page · page created · 1440 · doc",
+      "updatedAt": "2026-12-29T14:55:47.023Z",
+      "pageId": "9NYQDgQTVt",
+      "file": "screens/created.md",
+      "sha256": "486e5eed930e96c4154e926f1d9b2b6da3742d90c444d7cd38869cd959a07a3d"
+    }
+  ]
+}
