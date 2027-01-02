@@ -10,6 +10,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react'
+import { MountPageViewContext, mountUrlWithPageView, viewSource } from '../lib/mountPageView'
 import { cancelHoverRest, dropHoverWake, restOnMount } from '../lib/mountWake'
 import { createPortal, flushSync } from 'react-dom'
 import type { CommentAnnotation, ElementComment, Frame, SourceRef } from '../../shared/types'
@@ -470,6 +471,7 @@ export const FrameView = memo(function FrameView({
   layoutZoom,
   mounted = true,
   hidden = false,
+  offPage = false,
   findMatch,
   onFollowLink,
 }: {
@@ -481,6 +483,7 @@ export const FrameView = memo(function FrameView({
   mounted?: boolean
   /** A hidden mount frame kept alive (see mountKeepAlive): invisible, untouchable and paused, but still the same iframe. */
   hidden?: boolean
+  offPage?: boolean
   findMatch?: boolean
   onFollowLink?: (source: Frame, href: string) => void
 }) {
@@ -583,7 +586,17 @@ export const FrameView = memo(function FrameView({
      release it. Frames nobody edited (the bulk of a canvas) are still culled. */
   const [everEdited, setEverEdited] = useState(false)
   /* a frame that declares a neutral extension mount is that live page, not a doop document */
-  const mountUrl = useMountDetection(frame.id, frame.html)
+  const baseMountUrl = detectMountUrl(frame.html)
+  const pageView = useContext(MountPageViewContext)
+  const appliesView = !offPage && !!baseMountUrl && !!pageView?.source && viewSource(baseMountUrl) === pageView.source
+  const variant = appliesView ? pageView.selected : undefined
+  const unavailableView = appliesView && !!pageView.requested && !variant
+  const mountUrl = unavailableView
+    ? null
+    : variant && baseMountUrl
+      ? mountUrlWithPageView(baseMountUrl, variant.id)
+      : baseMountUrl
+  useMountDetection(frame.id, mountUrl)
   const previewSize = useStore((s) => {
     const width = frame.width * s.viewport.zoom
     return !mountUrl || width >= 160 ? 'full' : width >= 48 ? 'compact' : 'tiny'
@@ -621,7 +634,7 @@ export const FrameView = memo(function FrameView({
     }
     return find(st.nodes) ?? (st.selectedNode?.id === st.selectedId ? st.selectedNode.bounds : null)
   })
-  const keepIframe = !externalFrame && !mountUrl && (mounted || everEdited)
+  const keepIframe = !unavailableView && !externalFrame && !mountUrl && (mounted || everEdited)
   /* A hidden frame keeps only an iframe that was live when it was hidden, even if culling changes. */
   /* of a multi-selection only the focused frame passes culling's cap: a select-all must not boot every page (RC-290) */
   const focused = useStore((s) => s.selectedId === frame.id)
@@ -641,8 +654,12 @@ export const FrameView = memo(function FrameView({
   const mountSlot = useMountBootSlot(frame, !!mountUrl && keepMount && !historical, selected, hidden)
   /* RC-290: the frame's picture (its last snapshot, else the server's) stands in while it holds no iframe and covers a
      booting page until it says ready; old pictures stay visible while the current build is captured */
-  const snapshotUrl = useSyncExternalStore(subscribeMountSnapshots, () => getMountSnapshotUrl(frame.id))
-  const fullSnapshotUrl = useSyncExternalStore(subscribeMountSnapshots, () => getMountSnapshotFullUrl(frame.id))
+  const snapshotUrl = useSyncExternalStore(subscribeMountSnapshots, () =>
+    !variant || useStore.getState().mountFrames[frame.id]?.url === mountUrl ? getMountSnapshotUrl(frame.id) : null,
+  )
+  const fullSnapshotUrl = useSyncExternalStore(subscribeMountSnapshots, () =>
+    variant ? null : getMountSnapshotFullUrl(frame.id),
+  )
   const needsFullSnapshot = useStore(
     (s) => !!fullSnapshotUrl && !hidden && frame.width * s.viewport.zoom * window.devicePixelRatio > 390,
   )
@@ -3176,8 +3193,23 @@ export const FrameView = memo(function FrameView({
             }}
           >
             {/* Compose PNG preview surface + normalized bounds hit-test overlay (keeps HTML iframe untouched) */}
-            {mountUrl ? (
-              <div data-testid="mount-surface" data-mount-surface={frame.id} className="relative size-full">
+            {unavailableView ? (
+              <div
+                data-mount-view-missing={pageView.loading ? undefined : pageView.requested}
+                className="grid size-full place-items-center bg-sub p-4 text-center text-caption text-ink-soft"
+              >
+                {pageView.loading
+                  ? 'Checking preview variants…'
+                  : pageView.failed
+                    ? 'Could not check the requested preview variant'
+                    : `Preview variant ${pageView.requested} is missing`}
+              </div>
+            ) : mountUrl ? (
+              <div
+                data-testid="mount-surface"
+                data-mount-surface={frame.id}
+                className={cn('relative size-full', variant && 'overflow-hidden')}
+              >
                 {keepMount && mountSlot && (
                   <NeutralMountFrame
                     key={mountUrl}
@@ -3188,10 +3220,11 @@ export const FrameView = memo(function FrameView({
                     y={frame.y}
                     width={frame.width}
                     height={frame.height}
+                    viewWidth={variant?.width}
                     layoutZoom={layoutZoom}
                     selected={selected}
                     hidden={hidden}
-                    cropEnabled={!frame.rotation}
+                    cropEnabled={!variant && !frame.rotation}
                     compactStatus={compactPreview}
                   />
                 )}
