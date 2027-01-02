@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { brotliCompressSync } from 'node:zlib'
+import { brotliCompressSync, gzipSync } from 'node:zlib'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Client, startServer, type Server } from './harness.ts'
 
@@ -12,6 +12,16 @@ import { Client, startServer, type Server } from './harness.ts'
 const WASM = Buffer.from('wasm-bytes-'.repeat(2000))
 const WASM_BR = brotliCompressSync(WASM)
 const previewPath = '/apps/demo/main/snapshots/' + 'a'.repeat(64) + '.webp'
+
+const buildPath = '/apps/demo/main/'
+const lintPath = 'lint.json'
+const lintBytes = Buffer.from('{"schema":"mount-lint/v1"}')
+const buildFiles = new Map([
+  [lintPath, lintBytes],
+  [`${lintPath}.br`, brotliCompressSync(lintBytes)],
+  [`${lintPath}.gz`, gzipSync(lintBytes)],
+  ['meta.json', Buffer.from('{"screens":["Sample"]}')],
+])
 
 let upstream: HttpServer
 let server: Server
@@ -36,6 +46,10 @@ function handle(req: IncomingMessage, res: ServerResponse) {
   } else if (url === previewPath) {
     res.writeHead(200, { 'Content-Type': 'image/webp', 'Cache-Control': 'no-cache' })
     res.end('preview')
+  } else if (url.startsWith(buildPath)) {
+    const file = decodeURIComponent(url.slice(buildPath.length).split('?', 1)[0]!).replace(/\/+$/, '').toLowerCase()
+    const bytes = buildFiles.get(file)
+    res.writeHead(bytes ? 200 : 404).end(bytes)
   } else if (url === '/mount.js') {
     const js = 'console.log("mount")'
     res.writeHead(200, { 'Content-Type': 'application/javascript' })
@@ -137,6 +151,24 @@ describe('GET /api/mounts/*', () => {
     const missing = await client.get(path.replace('a'.repeat(64), 'b'.repeat(64)))
     expect(missing.status).toBe(404)
     expect(missing.headers.get('cache-control')).not.toContain('immutable')
+  })
+
+  it('keeps internal lint build files out of the mount proxy', async () => {
+    const client = await new Client(server).signUp('mount-lint@example.test', 'Mount lint')
+    const base = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/mount${buildPath}`
+    const proxy = '/api/mounts' + buildPath
+    const names = [lintPath, 'lint.json.br', 'lint.json.gz', 'lint%2Ejson', 'LINT.JSON', 'lint.json/', 'lint.json?v=1']
+    for (const name of names) {
+      const response = await fetch(base + name)
+      expect(response.status, name).toBe(200)
+      await response.arrayBuffer()
+    }
+    expect((await client.get(proxy + 'meta.json')).status).toBe(200)
+    seen = []
+    for (const name of names) {
+      expect((await client.get(proxy + name)).status, name).toBe(404)
+    }
+    expect(seen).toEqual([])
   })
 
   it('stays inside the mount path and allows only GET, HEAD and POST', async () => {

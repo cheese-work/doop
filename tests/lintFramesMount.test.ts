@@ -4,10 +4,11 @@ import express from 'express'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { reloadEnv } from '../server/env.ts'
 import { handleMcpRequest } from '../server/mcp.ts'
 import { findBrowserPath } from '../server/screenshot.ts'
 import { store } from '../server/store.ts'
-import { UNSUPPORTED_MOUNT_REASON, runLintFrames } from '../server/lintFramesTool.ts'
+import { runLintFrames } from '../server/lintFramesTool.ts'
 import {
   assembleLintResult,
   resolveWindow,
@@ -18,10 +19,6 @@ import {
 } from '../shared/frameLintResult.ts'
 import { mountMarkerHtml } from '../shared/mountApps.ts'
 import type { Frame } from '../shared/types.ts'
-
-/* RC-64: `lint_frames` must distinguish unsupported mounted Compose/Wasm frames from clean HTML frames
-   and skipped HTML frames, while continuing to warn on deliberately offset/clipped HTML frames at 320 px
-   and passing a flexible HTML control cleanly. */
 
 vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/db/persist.ts', () => ({
@@ -95,12 +92,53 @@ const FLEXIBLE_CONTROL_HTML = `<!doctype html><html><head><style>
   </div>
 </body></html>`
 
-const MOUNTED_COMPOSE_HTML = mountMarkerHtml('/api/mounts/apps/demo-app/main/?screen=DailyCheckinClean')
+const mountDir = '/apps/demo/'
+const MOUNTED_COMPOSE_HTML = mountMarkerHtml(`/api/mounts${mountDir}sample/?screen=Sample`)
+const build = { buildId: 'b1', sha: 'abc', screens: ['Sample'] }
+const key = { rule: 'inset-seam', screen: 'Sample', case: 'cut40' }
+const published = {
+  schema: 'mount-lint/v1',
+  ruleset: 'ml-1',
+  buildId: build.buildId,
+  sha: build.sha,
+  cases: { cut40: { width: 401, height: 800, insetTop: 40 } },
+  manifest: [key],
+  rows: [
+    {
+      ...key,
+      outcome: 'evaluated',
+      picture: 'f'.repeat(64),
+      finding: { level: 'warn', rect: { x: 0, y: 40, w: 401, h: 1 }, share: 0.97 },
+    },
+  ],
+}
 
+let upstream: Server
 let http: Server
 let client: Client
+const upstreamRequests: string[] = []
 
 beforeAll(async () => {
+  upstream = createServer((req, res) => {
+    const path = req.url ?? ''
+    upstreamRequests.push(path)
+    if (path.endsWith('/meta.json')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(build))
+    } else if (path === mountDir + 'sample/lint.json') {
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(published))
+    } else if (path === mountDir + 'redirect/lint.json') {
+      res.writeHead(302, { Location: mountDir + 'sample/lint.json' }).end()
+    } else if (path === mountDir + 'oversized/lint.json') {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.write(' '.repeat(2_000_001))
+      res.end('{}')
+    } else {
+      res.writeHead(404).end()
+    }
+  })
+  await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
+  vi.stubEnv('MOUNT_UPSTREAM_URL', `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`)
+  reloadEnv()
   const app = express()
   app.use(express.json({ limit: '1mb' }))
   app.all('/mcp', handleMcpRequest)
@@ -116,15 +154,22 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
+  vi.unstubAllEnvs()
+  reloadEnv()
   await client?.close()
   await new Promise((resolve) => http?.close(resolve))
+  await new Promise((resolve) => upstream?.close(resolve))
 })
 
-function seedCanvas(id: string, frames: Array<Partial<Frame> & Pick<Frame, 'id' | 'name' | 'html'>>): void {
+function seedCanvas(
+  id: string,
+  frames: Array<Partial<Frame> & Pick<Frame, 'id' | 'name' | 'html'>>,
+  ownerId = 'rc64-owner',
+): void {
   store.canvases.set(id, {
     id,
     name: 'RC-64',
-    ownerId: 'rc64-owner',
+    ownerId,
     createdAt: 0,
     updatedAt: 0,
     pages: [{ id: 'p1', name: 'Main' }],
@@ -148,43 +193,82 @@ describe('MCP tool discovery and mounted-frame honesty in lint_frames (RC-64)', 
     const { tools } = await client.listTools()
     const lintTool = tools.find((t) => t.name === 'lint_frames')
     expect(lintTool).toBeDefined()
-    expect(lintTool?.description).toContain('unsupported: mounted frame')
+    expect(lintTool?.description).toContain('Mounted frames use published checks')
   })
 
-  it('marks a mounted Compose frame NOT-RUN (unsupported) and page_rules skipped, never clean or retryable', async () => {
-    seedCanvas('rc64-mount-only', [{ id: 'compose1', name: 'Daily Check-in (Compose)', html: MOUNTED_COMPOSE_HTML }])
+  it('returns a published warning for a mounted screen through MCP', async () => {
+    seedCanvas('mount-sample', [{ id: 'sample', name: 'Sample', html: MOUNTED_COMPOSE_HTML }])
     const reply = await client.callTool({
       name: 'lint_frames',
-      arguments: { canvas_id: 'rc64-mount-only', agent_name: 'DevPool' },
+      arguments: { canvas_id: 'mount-sample', agent_name: 'Demo' },
     })
+    expect(reply.isError).toBeFalsy()
     const content = reply.content as Array<{ type: string; text?: string }>
     const body = JSON.parse(content.find((c) => c.type === 'text')!.text!) as LintResult
-
-    expect(body.page_complete).toBe(false)
     expect(body.retry_frame_ids).toEqual([])
-    expect(body.page_rules.scope).toBe('all frames except skipped')
-    expect(body.page_rules.skipped).toEqual([{ frame_id: 'compose1', reason: 'unsupported: mounted frame' }])
-    expect(body.summary.frames_ok).toBe(0)
-    expect(body.summary.frames_not_run).toBe(1)
+    expect(body.summary.by_rule).toEqual({ 'inset-seam': 1 })
     expect(body.frames[0]).toMatchObject({
-      frame_id: 'compose1',
-      status: 'NOT-RUN',
+      frame_id: 'sample',
+      status: 'ok',
       page_rules: 'skipped',
-      reason: UNSUPPORTED_MOUNT_REASON,
-      viewports: [],
-      findings: [],
+      findings: [
+        {
+          rule: 'inset-seam',
+          level: 'warn',
+          viewport: { width: 401, height: 800 },
+          message: 'inset-seam (cut40, inset 40 dp): 97% change across strip at (0, 40), 401 × 1 dp.',
+        },
+      ],
       page_findings: [],
     })
   })
 
+  it('does not read upstream for a canvas the caller cannot view', async () => {
+    seedCanvas('mount-private', [{ id: 'sample', name: 'Sample', html: MOUNTED_COMPOSE_HTML }], 'another-owner')
+    upstreamRequests.length = 0
+    const result = await client.callTool({
+      name: 'lint_frames',
+      arguments: { canvas_id: 'mount-private', agent_name: 'Demo' },
+    })
+    expect(result.isError).toBe(true)
+    expect(JSON.stringify(result.content)).not.toContain('inset-seam')
+    expect(upstreamRequests).toEqual([])
+  })
+
+  it.each([
+    ['missing', 'HTTP status 404'],
+    ['oversized', 'size limit'],
+    ['redirect', 'HTTP status 302'],
+  ])('reports the %s case as not checked', async (branch, reason) => {
+    const canvasId = 'mount-' + branch
+    const html = mountMarkerHtml(`/api/mounts${mountDir}${branch}/?screen=Sample`)
+    seedCanvas(canvasId, [{ id: 'sample', name: 'Sample', html }])
+    upstreamRequests.length = 0
+    const reply = await client.callTool({
+      name: 'lint_frames',
+      arguments: { canvas_id: canvasId, agent_name: 'Demo' },
+    })
+    expect(reply.isError).toBeFalsy()
+    const content = reply.content as Array<{ type: string; text?: string }>
+    const body = JSON.parse(content.find((c) => c.type === 'text')!.text!) as LintResult
+    expect(body.frames[0]).toMatchObject({
+      status: 'NOT-RUN',
+      page_rules: 'skipped',
+      findings: [],
+      reason: 'not checked: lint.json: ' + reason,
+    })
+    expect(body.retry_frame_ids).toEqual([])
+    expect(upstreamRequests).toEqual([mountDir + branch + '/meta.json', mountDir + branch + '/lint.json'])
+  })
+
   it.skipIf(!findBrowserPath())(
-    'distinguishes offset warning (node + 320px), flexible clean HTML, and unsupported Compose mount in one real Chrome run',
+    'distinguishes offset warning (node + 320px), flexible clean HTML, and unchecked Compose mount in one real Chrome run',
     async () => {
       const canvasId = 'rc64-mixed-real'
       seedCanvas(canvasId, [
         { id: 'offset', name: 'Offset HTML', html: OFFSET_CLIPPED_HTML },
         { id: 'flexible', name: 'Flexible HTML', html: FLEXIBLE_CONTROL_HTML },
-        { id: 'compose', name: 'Compose Mount', html: MOUNTED_COMPOSE_HTML },
+        { id: 'compose', name: 'Compose Mount', html: mountMarkerHtml('/api/mounts/apps/demo/missing/?screen=Sample') },
       ])
       const { result } = await runLintFrames({ canvas: store.canvases.get(canvasId)!, pageId: 'p1' })
       const byId = Object.fromEntries(result.frames.map((f) => [f.frame_id, f]))
@@ -202,10 +286,10 @@ describe('MCP tool discovery and mounted-frame honesty in lint_frames (RC-64)', 
       expect(byId.flexible?.page_rules).toBe('ok')
       expect(byId.flexible?.findings).toEqual([])
 
-      // 3. Mounted Compose frame is NOT-RUN (unsupported) and page_rules skipped, never false-clean
+      // 3. Missing mount results leave the frame unchecked
       expect(byId.compose?.status).toBe('NOT-RUN')
       expect(byId.compose?.page_rules).toBe('skipped')
-      expect(byId.compose?.reason).toContain('unsupported: mounted frame')
+      expect(byId.compose?.reason).toContain('not checked:')
       expect(byId.compose?.viewports).toEqual([])
       expect(result.page_complete).toBe(false)
       expect(result.retry_frame_ids).toEqual([])
@@ -235,7 +319,7 @@ describe('MCP tool discovery and mounted-frame honesty in lint_frames (RC-64)', 
         created_at: 1,
         updated_at: 1,
         status: 'NOT-RUN',
-        reason: UNSUPPORTED_MOUNT_REASON,
+        reason: 'not checked: lint.json: HTTP status 404',
         viewports: [],
         findings: [],
         page_findings: [],
@@ -292,7 +376,7 @@ describe('MCP tool discovery and mounted-frame honesty in lint_frames (RC-64)', 
     const bigHtml = `<!doctype html><html><body>${'x'.repeat(1_300_000)}</body></html>`
     const canvasId = 'rc64-mount-over-page-cap'
     seedCanvas(canvasId, [
-      { id: 'mount', name: 'Mounted App', html: MOUNTED_COMPOSE_HTML },
+      { id: 'mount', name: 'Mounted App', html: mountMarkerHtml('/api/mounts/apps/demo/missing/?screen=Sample') },
       ...Array.from({ length: 8 }, (_, i) => ({ id: `big${i + 1}`, name: `Big ${i + 1}`, html: bigHtml })),
     ])
     const live = await runLintFrames({
@@ -306,7 +390,7 @@ describe('MCP tool discovery and mounted-frame honesty in lint_frames (RC-64)', 
       frame_id: 'mount',
       status: 'NOT-RUN',
       page_rules: 'skipped',
-      reason: UNSUPPORTED_MOUNT_REASON,
+      reason: 'not checked: lint.json: HTTP status 404',
     })
     expect(live.result.retry_frame_ids).toEqual([])
   })
