@@ -42,6 +42,29 @@ describe.skipIf(!findBrowserPath())('shared mounted page views', () => {
     html: mountMarkerHtml(`${build}?screen=Home`),
   }
 
+  it('keeps a missing variant readable at 25% zoom', async () => {
+    const page = await pages.open()
+    await prepareCanvasPage(page, { [build + 'meta.json']: { views: ['411.en'] } }, { [build]: mount })
+    await showCanvasPage(page, [home], '?view=320.de')
+    const missing = await page.waitForSelector('[data-mount-view-missing="320.de"]')
+    await page.evaluate(() => window.canvasPageHarness.setViewport(260, 120, 0.25))
+    await page.waitForFunction(() => {
+      const frame = document.querySelector('[data-mount-view-missing="320.de"]')
+      return frame?.getBoundingClientRect().width === 90
+    })
+    expect(await missing!.evaluate((el) => el.textContent)).toContain('Preview variant 320.de is missing')
+    const lines = await missing!.evaluate((el) => {
+      const range = document.createRange()
+      range.selectNodeContents(el.firstElementChild ?? el)
+      const frame = el.getBoundingClientRect()
+      return [...range.getClientRects()]
+        .filter((line) => line.width > 0)
+        .map((line) => ({ height: line.height, fits: line.left >= frame.left && line.right <= frame.right }))
+    })
+    expect(lines.length).toBeGreaterThan(0)
+    expect(lines.every((line) => line.height >= 12 && line.fits)).toBe(true)
+  })
+
   it('marks a size missing if it cannot render the current language', async () => {
     const page = await pages.open()
     await prepareCanvasPage(

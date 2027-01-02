@@ -71,6 +71,7 @@ export function registerMountSwitchTool(
       for (const { frameId, patch } of plan.changes) {
         actions.updateFrame(frameId, patch, actor, {
           replace: true,
+          switchingMountBranch: true,
           mountSwitchPlaceholder: missingFrames.has(frameId),
         })
       }

@@ -121,13 +121,17 @@ export function updateFrameMeta(
   frameId: string,
   patch: FrameMetaPatch,
   actor: Actor,
+  replacementHtml?: string,
 ): PageToolResult<Frame> {
   const checked = checkFrameMeta(canvas, patch)
   if (!checked.ok) return checked
   const current = actor.kind === 'agent' && canvas.frames.find((f) => f.id === frameId)
   const blocked = current && overlapRefusal(canvas, current, checked.value)
   if (blocked) return { ok: false, error: blocked }
-  const frame = actions.updateFrame(frameId, checked.value, actor)
+  const frame =
+    replacementHtml === undefined
+      ? actions.updateFrame(frameId, checked.value, actor)
+      : actions.updateFrame(frameId, { ...checked.value, html: replacementHtml }, actor, { replace: true })
   return frame ? { ok: true, value: frame } : { ok: false, error: `frame ${frameId} not found` }
 }
 
