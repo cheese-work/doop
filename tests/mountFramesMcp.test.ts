@@ -751,6 +751,37 @@ describe('switch_mount_branch (RC-619)', () => {
     }
   })
 
+  it.each([{ id: 'archive' }, { id: 'ledger', ledger: true }, { id: 'finished' }])(
+    'allows a mount to move into a mixed-use destination: $id',
+    async (page) => {
+      const { client, close, id } = await setup()
+      try {
+        const canvas = store.getCanvas('c1')!
+        canvas.pages!.push({ ...page, name: page.id })
+        const resident = await call(client, 'upsert_mount_frame', { canvasId: 'c1', title: 'Next', mountUrl: NEXT })
+        actions.updateFrame(
+          (resident.parsed.frame as { id: string }).id,
+          { pageId: page.id },
+          { kind: 'user', name: OWNER },
+        )
+        const finished = page.id === 'finished'
+        if (finished) canvas.pages!.find((candidate) => candidate.id === page.id)!.finished = true
+        const result = await call(client, 'upsert_mount_frame', {
+          canvasId: 'c1',
+          pageId: page.id,
+          frameId: id,
+          title: 'Cart',
+          mountUrl: MOUNT,
+          x: 4000,
+        })
+        if (finished) expect(result.raw).toContain('Restore the page first')
+        else expect(result.parsed).toMatchObject({ ok: true, frame: { id, pageId: page.id } })
+      } finally {
+        await close()
+      }
+    },
+  )
+
   it('switches the same frame in place and reports the new screens without adding them', async () => {
     const { client, close, id } = await setup()
     try {
