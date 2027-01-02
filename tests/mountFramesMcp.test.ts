@@ -361,10 +361,14 @@ describe('upsert_mount_frame', () => {
     }
   })
 
-  it('updates the frame it is given, keeping its id, and retitles, repoints and resizes it', async () => {
+  it('updates the frame it is given, keeping its id, and retitles, changes its screen and resizes it', async () => {
     const { client, close } = await connect()
     try {
-      const created = await call(client, 'upsert_mount_frame', { canvasId: 'c1', title: 'Cart', mountUrl: MOUNT })
+      const created = await call(client, 'upsert_mount_frame', {
+        canvasId: 'c1',
+        title: 'Cart',
+        mountUrl: '/api/mounts/apps/shop/main/',
+      })
       const id = (created.parsed.frame as { id: string }).id
       const r = await call(client, 'upsert_mount_frame', {
         canvasId: 'c1',
@@ -719,6 +723,33 @@ describe('switch_mount_branch (RC-619)', () => {
       }
     },
   )
+
+  it.each(['repoint', 'move'] as const)('protects an inferred page source on frameId %s', async (operation) => {
+    const { client, close, id } = await setup()
+    try {
+      const canvasId = 'c1'
+      expect(store.getCanvas(canvasId)!.pages!.find((page) => page.id === 'p1')?.mount).toBeUndefined()
+      let target = { frameId: id, pageId: undefined as string | undefined }
+      if (operation === 'move') {
+        const added = await call(client, 'upsert_mount_frame', { canvasId, title: 'Next home', mountUrl: NEXT })
+        expect(added.isError).toBe(false)
+        target = { frameId: (added.parsed.frame as { id: string }).id, pageId: 'p1' }
+      }
+      const update = { canvasId, ...target, title: 'Updated cart', x: 4000 }
+
+      const before = structuredClone(store.getCanvas(canvasId))
+      const refused = await call(client, 'upsert_mount_frame', { ...update, mountUrl: NEXT, screen: 'Home' })
+      expect(refused.isError).toBe(true)
+      expect(refused.raw).toContain('shop / design-cart')
+      expect(store.getCanvas(canvasId)).toEqual(before)
+
+      const accepted = await call(client, 'upsert_mount_frame', { ...update, mountUrl: MOUNT, screen: 'Cart' })
+      expect(accepted.isError).toBe(false)
+      expect(accepted.parsed.frame).toMatchObject({ id: target.frameId, pageId: 'p1', name: update.title })
+    } finally {
+      await close()
+    }
+  })
 
   it('switches the same frame in place and reports the new screens without adding them', async () => {
     const { client, close, id } = await setup()
