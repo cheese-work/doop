@@ -2,6 +2,7 @@ import { CommentVariantButton } from './CommentVariantButton'
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { ElementComment, SourceRef } from '../../shared/types'
+import { frameMountSource, pageMountLabel, samePageMount } from '../../shared/mountPages'
 import { colorFor } from '../../shared/types'
 import { formatSourceRef } from '../lib/externalRendererUi'
 import { DEFAULT_ROLE_NAME } from '../../shared/agents'
@@ -438,6 +439,15 @@ export function CommentThread({
      access, and re-running an agent needs edit (the server holds both) */
   const canComment = useStore(canCommentOpenCanvas)
   const canEdit = useStore(canEditOpenCanvas)
+  const root = thread[0]
+  const recorded = root?.mountSource ?? root?.sourceRef?.mountSource
+  const branchStatus = useStore((s) => {
+    const frame = s.canvas?.frames.find(({ id }) => id === root?.frameId)
+    const current = frame && frameMountSource(frame)
+    if (!current) return undefined
+    if (!recorded) return 'unknown'
+    return samePageMount(recorded, current) ? 'current' : 'earlier'
+  })
   const listRef = useRef<HTMLDivElement>(null)
   /* a long conversation opens (and grows) scrolled to its newest message */
   useEffect(() => {
@@ -468,6 +478,10 @@ export function CommentThread({
       <div ref={listRef} className="-mx-1 max-h-[240px] overflow-y-auto px-1">
         {thread.map((c, i) => {
           const status = agentStatus(c, t)
+          const source = i === 0 ? recorded : c.mountSource
+          let sourceLabel = source ? pageMountLabel(source) : undefined
+          if (i === 0 && sourceLabel && branchStatus === 'earlier') sourceLabel = `Earlier preview · ${sourceLabel}`
+          if (i === 0 && branchStatus === 'unknown') sourceLabel = 'Branch unknown'
           return (
             <div key={c.id} className={cn(i > 0 && 'mt-2 border-t border-line-soft pt-2')}>
               <div className="flex items-center justify-between gap-2 text-label">
@@ -491,7 +505,7 @@ export function CommentThread({
                   )}
                 </span>
               </div>
-              <CommentVariantButton comment={c} onOpen={onOpenVariant} />
+              <CommentVariantButton comment={c} onOpen={onOpenVariant} sourceLabel={sourceLabel} />
               {c.sourceRef && (
                 <div
                   data-testid="comment-thread-source-ref"

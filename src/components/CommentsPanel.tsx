@@ -1,3 +1,4 @@
+import { pageMountLabel } from '../../shared/mountPages'
 import { CommentVariantButton } from './CommentVariantButton'
 import { commentMountView, openCommentMountView } from '../lib/commentMountView'
 import { useMemo, useRef, useState } from 'react'
@@ -109,6 +110,7 @@ function reportLimit(err: unknown) {
  *  Open threads carry a reply field and a Resolve action. */
 function ThreadRow({ thread }: { thread: CommentThreadGroup }) {
   const { root, frame } = thread
+  const mountSource = root.mountSource ?? root.sourceRef?.mountSource
   const resolved = threadState(thread) === 'resolved'
   /* a view link reads threads; it neither replies nor resolves */
   const canComment = useStore(canCommentOpenCanvas)
@@ -205,7 +207,11 @@ function ThreadRow({ thread }: { thread: CommentThreadGroup }) {
             </span>
             {root.mountView && (
               <div className="col-span-2 pl-[22px]">
-                <CommentVariantButton comment={root} onOpen={openVariant} />
+                <CommentVariantButton
+                  comment={root}
+                  onOpen={openVariant}
+                  sourceLabel={mountSource && pageMountLabel(mountSource)}
+                />
               </div>
             )}
             {(frame || resolved) && (

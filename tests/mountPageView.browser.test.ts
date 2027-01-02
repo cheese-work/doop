@@ -169,12 +169,18 @@ describe.skipIf(!findBrowserPath())('shared mounted page views', () => {
         text: 'Check the compact header',
         at: 1,
         mountView: '320.fr',
+        mountSource: { app: 'sa004', branch: 'main' },
       },
     ])
     await page.waitForSelector('iframe[data-mount-frame="Home"]')
     await page.locator('[role="tab"][data-slot="panel-icon-tab"][title^="Comments"]').click()
-    await page.locator('[role="tabpanel"] button[aria-label="Open Small phone 320 · French"]').click()
+    const label = 'button[aria-label="Open Small phone 320 · French"]'
+    const button = await page.waitForSelector(`[role="tabpanel"] ${label}`)
+    expect(await button!.evaluate((el) => el.textContent)).toBe('SA004 / main · Small phone 320 · French')
+    await page.locator(`[role="tabpanel"] ${label}`).click()
     expect(new URL(page.url()).searchParams.get('view')).toBe('320.fr')
     await page.waitForSelector('iframe[data-mount-frame="Home"][src*="view=320.fr"]')
+    const threadLabel = await page.waitForSelector(`[data-comment-popover] ${label}`)
+    expect(await threadLabel!.evaluate((el) => el.textContent)).toBe('SA004 / main · Small phone 320 · French')
   })
 })

@@ -5,20 +5,23 @@ import { Pressable } from './ui/pressable'
 export function CommentVariantButton({
   comment,
   onOpen,
+  sourceLabel,
 }: {
   comment: ElementComment
   onOpen?: (view: string) => void
+  sourceLabel?: string
 }) {
   const view = comment.mountView
-  if (!view) return null
-  const label = commentMountViewLabel(view)
-  if (!onOpen) return <span className="text-caption text-ink-soft">{label}</span>
+  const variantLabel = view && commentMountViewLabel(view)
+  const label = [sourceLabel, variantLabel].filter(Boolean).join(' · ')
+  if (!label) return null
+  if (!view || !onOpen) return <p className="mt-1 break-words text-caption text-ink-soft">{label}</p>
   return (
     <Pressable
       layout="inline"
       focus="ring"
-      aria-label={`Open ${label}`}
-      className="mt-1 rounded-tag bg-sub px-1.5 py-0.5 text-left text-caption text-ink hover:underline"
+      aria-label={`Open ${variantLabel}`}
+      className="mt-1 rounded-tag bg-sub px-1.5 py-0.5 break-words text-left text-caption text-ink hover:underline"
       onClick={(event) => {
         event.stopPropagation()
         onOpen(view)

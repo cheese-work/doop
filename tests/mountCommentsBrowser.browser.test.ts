@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
+import { mountMarkerHtml } from '../shared/mountApps'
 import { findBrowserPath } from '../server/screenshot'
 import { pagePerTest, serveBuilt, type BuiltServer } from './browser'
 import { freePort, startServer, type Server } from './harness'
@@ -59,6 +60,57 @@ describe.skipIf(!findBrowserPath())('comments on a mount layer', { timeout: 90_0
     const body = JSON.parse(data) as { result?: { content?: { type: string; text?: string }[] } }
     return JSON.parse(body.result?.content?.find((b) => b.type === 'text')?.text ?? '[]') as ElementComment[]
   }
+
+  it('shows the recorded branch when opening a new plain pin on a live mount', async () => {
+    const page = await pages.open()
+    await page.setViewport({ width: 1440, height: 900 })
+    await page.goto(`${web.origin}/tests/fixtures/neutralMount.html`)
+    const { canvasId, frameId, commentId } = await page.evaluate(async (html) => {
+      const json = async (path: string, body: unknown, method = 'POST') => {
+        const payload = {
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        }
+        const res = await fetch(path, method === 'PUT' ? { ...payload, method: 'PUT' } : { ...payload, method: 'POST' })
+        if (!res.ok) throw new Error(`${path}: ${res.status} ${await res.text()}`)
+        return res.json()
+      }
+      await json('/api/auth/sign-up/email', {
+        name: 'Plain Pin Tester',
+        email: 'plain-pin@test.dev',
+        password: 'password12345',
+      })
+      const canvas = await json('/api/canvases', { name: 'Live preview' })
+      const pageId = 'live-branch'
+      await json(
+        `/api/canvases/${canvas.id}/pages`,
+        {
+          expectedPages: canvas.pages?.length ? canvas.pages : [{ id: `${canvas.id}:page1`, name: 'Page 1' }],
+          pages: [{ id: pageId, name: 'Main', mount: { kind: 'branch', app: 'sa004', branch: 'main' } }],
+        },
+        'PUT',
+      )
+      const frame = await json(`/api/canvases/${canvas.id}/frames`, {
+        pageId,
+        name: 'Home',
+        x: 0,
+        y: 0,
+        width: 390,
+        height: 844,
+        html,
+      })
+      const comment = await json(`/api/frames/${frame.id}/comments`, { text: 'Plain pin', x: 40, y: 20 })
+      return { canvasId: canvas.id, frameId: frame.id, commentId: comment.id }
+    }, mountMarkerHtml('/api/mounts/apps/sa004/main/?screen=Home'))
+
+    await page.goto(`${web.origin}/c/${canvasId}?frame=${frameId}&comment=${commentId}`)
+    await page.waitForSelector('[data-comment-popover]')
+    const thread = await page.$eval('[data-comment-popover]', (element) => element.textContent)
+    expect(thread).toContain('Plain pin')
+    expect(thread).toContain('SA004 / main')
+    expect(thread).not.toContain('Earlier preview')
+    expect(thread).not.toContain('branch unknown')
+  })
 
   it('sends the node path and the Kotlin sourceRef for a layer, a box and an arrow on the cta button', async () => {
     page = await pages.open()

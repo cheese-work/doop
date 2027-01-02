@@ -464,8 +464,8 @@ it('keeps each mount comment variant when the server reloads the thread', async 
   room.close()
   expect(room.comments).toEqual(
     expect.arrayContaining([
-      expect.objectContaining({ id: root.id, mountView: '320.fr' }),
-      expect.objectContaining({ id: reply.id, mountView: 'default' }),
+      expect.objectContaining({ id: root.id, mountView: '320.fr', mountSource: { app: 'shop', branch: 'main' } }),
+      expect.objectContaining({ id: reply.id, mountView: 'default', mountSource: { app: 'shop', branch: 'main' } }),
     ]),
   )
 }, 70_000)
